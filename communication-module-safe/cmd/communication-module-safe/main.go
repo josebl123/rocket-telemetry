@@ -1,0 +1,160 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"kranz/communication-module-safe/internal/config"
+	"kranz/communication-module-safe/internal/httpapi"
+	"kranz/communication-module-safe/internal/model"
+	"kranz/communication-module-safe/internal/protocol"
+	"kranz/communication-module-safe/internal/pubsub"
+	"kranz/communication-module-safe/internal/serialio"
+	"kranz/communication-module-safe/internal/store"
+)
+
+func main() {
+	cfg, err := config.Parse()
+	if err != nil {
+		log.Fatalf("configuration error: %v", err)
+	}
+
+	logger := log.New(os.Stdout, "[communication-module-safe] ", log.LstdFlags|log.Lmicroseconds)
+
+	port, err := serialio.Open(cfg.SerialPort, cfg.SerialBaud, cfg.SerialReadTimeout)
+	if err != nil {
+		logger.Fatalf("failed to open serial port %q: %v", cfg.SerialPort, err)
+	}
+	defer port.Close()
+
+	rawLogWriter, rawLogCloser, err := openRawLog(cfg.RawLogDir)
+	if err != nil {
+		logger.Printf("raw logging disabled: %v", err)
+	}
+	if rawLogCloser != nil {
+		defer rawLogCloser.Close()
+	}
+
+	device := serialio.NewDevice(port, logger, rawLogWriter)
+	statusStore := store.New()
+	hub := pubsub.New[model.SystemStatus](8)
+	server := httpapi.New(cfg, hub, statusStore, device, logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go runSerialLoop(ctx, cfg, device, statusStore, hub, logger)
+	go runTelemetryStaleLoop(ctx, cfg, statusStore, hub)
+
+	go func() {
+		logger.Printf("listening on %s", cfg.ListenAddr)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Printf("http server stopped with error: %v", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Printf("shutdown requested")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		logger.Printf("graceful shutdown error: %v", err)
+	}
+}
+
+func runSerialLoop(
+	ctx context.Context,
+	cfg config.Config,
+	device *serialio.Device,
+	statusStore *store.Store,
+	hub *pubsub.Hub[model.SystemStatus],
+	logger *log.Logger,
+) {
+	err := device.ReadLoop(ctx, cfg.MaxFrameBytes, func(frame string, receivedAt time.Time) {
+		statusStore.RecordRawFrame(frame, receivedAt)
+
+		status, err := protocol.ParseSystemStatusFrame(frame)
+		if err != nil {
+			statusStore.RecordParseError(frame, receivedAt, err)
+			logger.Printf("dropping malformed telemetry frame: %v", err)
+			return
+		}
+
+		statusStore.UpdateStatus(status, frame, receivedAt)
+		hub.Publish(status)
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		statusStore.RecordTransportError(err)
+		logger.Printf("serial loop stopped: %v", err)
+	}
+}
+
+func runTelemetryStaleLoop(
+	ctx context.Context,
+	cfg config.Config,
+	statusStore *store.Store,
+	hub *pubsub.Hub[model.SystemStatus],
+) {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if staleStatus, ok := statusStore.StaleStatus(now, cfg.TelemetryStaleAfter); ok {
+				hub.Publish(staleStatus)
+			}
+		}
+	}
+}
+
+func openRawLog(dir string) (io.Writer, io.Closer, error) {
+	if dir == "" {
+		return nil, nil, nil
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, fmt.Errorf("create raw log directory: %w", err)
+	}
+
+	fileName := filepath.Join(dir, time.Now().UTC().Format("20060102T150405Z")+"_serial.log")
+	file, err := os.OpenFile(fileName, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open raw log file: %w", err)
+	}
+
+	writer := bufio.NewWriter(file)
+	return writer, writeCloser{
+		flush: writer.Flush,
+		file:  file,
+	}, nil
+}
+
+type writeCloser struct {
+	flush func() error
+	file  *os.File
+}
+
+func (w writeCloser) Close() error {
+	if w.flush != nil {
+		if err := w.flush(); err != nil {
+			_ = w.file.Close()
+			return err
+		}
+	}
+	return w.file.Close()
+}
