@@ -1,7 +1,7 @@
 "use client"
 
 import { memo } from 'react'
-import { Satellite, Wifi, Battery, Clock, Radio } from 'lucide-react'
+import { Satellite, Wifi, Battery, Clock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface StatusBarProps {
@@ -11,6 +11,7 @@ interface StatusBarProps {
   isConnected: boolean
   signalStrength: number
   batteryLevel: number
+  connectionStatus: string
 }
 
 function formatMissionTime(seconds: number): string {
@@ -25,7 +26,9 @@ function formatMissionTime(seconds: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
 }
 
-function StatusBarComponent({ missionTime, satellites, isConnected, signalStrength, batteryLevel, phase }: StatusBarProps) {
+function StatusBarComponent({ missionTime, satellites, isConnected, signalStrength, batteryLevel, phase, connectionStatus }: StatusBarProps) {
+  const linkLabel = isConnected ? connectionStatus : 'OFFLINE'
+
   const getBatteryColor = () => {
     if (batteryLevel > 50) return 'text-green-400'
     if (batteryLevel > 20) return 'text-yellow-400'
@@ -33,7 +36,7 @@ function StatusBarComponent({ missionTime, satellites, isConnected, signalStreng
   }
 
   const getSignalBars = () => {
-    const bars = Math.ceil(signalStrength / 25)
+    const bars = isConnected ? Math.ceil(signalStrength / 25) : 0
     return Array.from({ length: 4 }, (_, i) => (
       <div
         key={i}
@@ -54,6 +57,9 @@ function StatusBarComponent({ missionTime, satellites, isConnected, signalStreng
       case 'MECO': return 'text-green-400'
       case 'Coast': return 'text-blue-400'
       case 'Descent': return 'text-purple-400'
+      case 'Disconnected': return 'text-red-400'
+      case 'Waiting': return 'text-yellow-400'
+      case 'Stale': return 'text-yellow-400'
       default: return 'text-muted-foreground'
     }
   }
@@ -99,10 +105,10 @@ function StatusBarComponent({ missionTime, satellites, isConnected, signalStreng
       <div className="flex items-center gap-3">
         <Wifi className="w-4 h-4 text-muted-foreground" />
         <div className="text-center">
-          <div className="text-xs text-muted-foreground uppercase tracking-wider">Signal</div>
+          <div className="text-xs text-muted-foreground uppercase tracking-wider">USB Link</div>
           <div className="flex items-center gap-2">
-            <span className="text-lg font-mono font-semibold text-foreground">
-              {signalStrength.toFixed(1)} kb/s
+            <span className={cn("text-lg font-mono font-semibold", isConnected ? "text-primary" : "text-red-400")}>
+              {linkLabel}
             </span>
             <div className="flex items-end gap-0.5 h-4">
               {getSignalBars()}

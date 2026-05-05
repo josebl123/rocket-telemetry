@@ -22,7 +22,7 @@ import (
 
 type Server struct {
 	cfg        config.Config
-	hub        *pubsub.Hub[model.SystemStatus]
+	hub        *pubsub.Hub[model.Telemetry]
 	store      *store.Store
 	device     *serialio.Device
 	logger     *log.Logger
@@ -32,7 +32,7 @@ type Server struct {
 
 func New(
 	cfg config.Config,
-	hub *pubsub.Hub[model.SystemStatus],
+	hub *pubsub.Hub[model.Telemetry],
 	store *store.Store,
 	device *serialio.Device,
 	logger *log.Logger,
@@ -55,8 +55,11 @@ func New(
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", server.handleHealth)
 	mux.HandleFunc("/status/latest", server.handleLatestStatus)
+	mux.HandleFunc("/telemetry/latest", server.handleLatestStatus)
 	mux.HandleFunc("/system_status", server.handleSystemStatusWebSocket)
+	mux.HandleFunc("/telemetry", server.handleSystemStatusWebSocket)
 	mux.HandleFunc("/events/system_status", server.handleSystemStatusSSE)
+	mux.HandleFunc("/events/telemetry", server.handleSystemStatusSSE)
 	mux.HandleFunc("/command", server.handleCommand)
 
 	server.httpServer = &http.Server{
@@ -146,7 +149,7 @@ func (server *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 
 	server.store.RecordCommand(string(payload), time.Now().UTC())
 	writeJSON(w, http.StatusOK, map[string]string{
-		"message":     "command sent to launch control",
+		"message":     "command sent to serial port",
 		"raw_message": string(payload),
 	})
 }

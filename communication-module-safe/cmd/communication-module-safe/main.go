@@ -47,7 +47,7 @@ func main() {
 
 	device := serialio.NewDevice(port, logger, rawLogWriter)
 	statusStore := store.New()
-	hub := pubsub.New[model.SystemStatus](8)
+	hub := pubsub.New[model.Telemetry](8)
 	server := httpapi.New(cfg, hub, statusStore, device, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -79,21 +79,21 @@ func runSerialLoop(
 	cfg config.Config,
 	device *serialio.Device,
 	statusStore *store.Store,
-	hub *pubsub.Hub[model.SystemStatus],
+	hub *pubsub.Hub[model.Telemetry],
 	logger *log.Logger,
 ) {
 	err := device.ReadLoop(ctx, cfg.MaxFrameBytes, func(frame string, receivedAt time.Time) {
 		statusStore.RecordRawFrame(frame, receivedAt)
 
-		status, err := protocol.ParseSystemStatusFrame(frame)
+		telemetry, err := protocol.ParseTelemetryFrame(frame, receivedAt)
 		if err != nil {
 			statusStore.RecordParseError(frame, receivedAt, err)
 			logger.Printf("dropping malformed telemetry frame: %v", err)
 			return
 		}
 
-		statusStore.UpdateStatus(status, frame, receivedAt)
-		hub.Publish(status)
+		statusStore.UpdateTelemetry(telemetry, frame, receivedAt)
+		hub.Publish(telemetry)
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		statusStore.RecordTransportError(err)
@@ -105,7 +105,7 @@ func runTelemetryStaleLoop(
 	ctx context.Context,
 	cfg config.Config,
 	statusStore *store.Store,
-	hub *pubsub.Hub[model.SystemStatus],
+	hub *pubsub.Hub[model.Telemetry],
 ) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -115,8 +115,8 @@ func runTelemetryStaleLoop(
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			if staleStatus, ok := statusStore.StaleStatus(now, cfg.TelemetryStaleAfter); ok {
-				hub.Publish(staleStatus)
+			if staleTelemetry, ok := statusStore.StaleTelemetry(now, cfg.TelemetryStaleAfter); ok {
+				hub.Publish(staleTelemetry)
 			}
 		}
 	}

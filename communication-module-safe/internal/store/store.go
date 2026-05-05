@@ -11,8 +11,8 @@ import (
 type Store struct {
 	mu sync.RWMutex
 
-	latestStatus          model.SystemStatus
-	hasLatestStatus       bool
+	latestTelemetry       model.Telemetry
+	hasLatestTelemetry    bool
 	lastRawTelemetryAt    time.Time
 	lastValidTelemetryAt  time.Time
 	lastRawFrame          string
@@ -27,12 +27,12 @@ func New() *Store {
 	return &Store{}
 }
 
-func (store *Store) UpdateStatus(status model.SystemStatus, rawFrame string, receivedAt time.Time) {
+func (store *Store) UpdateTelemetry(telemetry model.Telemetry, rawFrame string, receivedAt time.Time) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
-	store.latestStatus = status
-	store.hasLatestStatus = true
+	store.latestTelemetry = telemetry
+	store.hasLatestTelemetry = true
 	store.lastRawTelemetryAt = receivedAt
 	store.lastValidTelemetryAt = receivedAt
 	store.lastRawFrame = rawFrame
@@ -70,35 +70,35 @@ func (store *Store) RecordCommand(command string, sentAt time.Time) {
 	store.lastCommandAt = sentAt
 }
 
-func (store *Store) Latest() (model.SystemStatus, bool) {
+func (store *Store) Latest() (model.Telemetry, bool) {
 	store.mu.RLock()
 	defer store.mu.RUnlock()
-	return store.latestStatus, store.hasLatestStatus
+	return store.latestTelemetry, store.hasLatestTelemetry
 }
 
-func (store *Store) StaleStatus(now time.Time, staleAfter time.Duration) (model.SystemStatus, bool) {
+func (store *Store) StaleTelemetry(now time.Time, staleAfter time.Duration) (model.Telemetry, bool) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
-	if !store.hasLatestStatus || store.lastValidTelemetryAt.IsZero() {
-		return model.SystemStatus{}, false
+	if !store.hasLatestTelemetry || store.lastValidTelemetryAt.IsZero() {
+		return model.Telemetry{}, false
 	}
 
 	age := now.Sub(store.lastValidTelemetryAt)
 	if age < staleAfter {
 		store.lastStaleBroadcastFor = 0
-		return model.SystemStatus{}, false
+		return model.Telemetry{}, false
 	}
 
 	roundedSeconds := int64(age.Seconds())
 	if roundedSeconds == store.lastStaleBroadcastFor {
-		return model.SystemStatus{}, false
+		return model.Telemetry{}, false
 	}
 	store.lastStaleBroadcastFor = roundedSeconds
 
-	status := store.latestStatus
-	status.Launchpad.ConnectionStatus = fmt.Sprintf("STALE: last telemetry %.1fs ago", age.Seconds())
-	return status, true
+	telemetry := store.latestTelemetry
+	telemetry.ConnectionStatus = fmt.Sprintf("STALE: last telemetry %.1fs ago", age.Seconds())
+	return telemetry, true
 }
 
 func (store *Store) Health(now time.Time, staleAfter time.Duration, subscribers int) model.HealthReport {
@@ -106,7 +106,7 @@ func (store *Store) Health(now time.Time, staleAfter time.Duration, subscribers 
 	defer store.mu.RUnlock()
 
 	report := model.HealthReport{
-		LatestStatusAvailable: store.hasLatestStatus,
+		LatestStatusAvailable: store.hasLatestTelemetry,
 		LastRawFrame:          store.lastRawFrame,
 		LastParseError:        store.lastParseError,
 		LastTransportError:    store.lastTransportError,
@@ -125,9 +125,9 @@ func (store *Store) Health(now time.Time, staleAfter time.Duration, subscribers 
 	}
 
 	switch {
-	case !store.hasLatestStatus && store.lastParseError != "":
+	case !store.hasLatestTelemetry && store.lastParseError != "":
 		report.Status = "degraded"
-	case !store.hasLatestStatus:
+	case !store.hasLatestTelemetry:
 		report.Status = "starting"
 	case !store.lastValidTelemetryAt.IsZero() && now.Sub(store.lastValidTelemetryAt) >= staleAfter:
 		report.Status = "degraded"

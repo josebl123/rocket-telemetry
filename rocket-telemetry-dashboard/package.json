@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:simulated": "NEXT_PUBLIC_TELEMETRY_MODE=simulated next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint ."

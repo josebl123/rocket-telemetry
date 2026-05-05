@@ -11,14 +11,6 @@ type FlightComputersStatus struct {
 	AdaOK    bool `json:"ada_ok"`
 }
 
-type OnBoardSystemStatus struct {
-	ConnectionStatus           string                `json:"connection_status"`
-	TankDepressVentTempCelsius float32               `json:"tank_depress_vent_temp_celsius"`
-	EngineValveOpen            bool                  `json:"engine_valve_open"`
-	OBECBatteryVoltageVolt     float32               `json:"obec_battery_voltage_volt"`
-	FlightComputersStatus      FlightComputersStatus `json:"flight_computers_status"`
-}
-
 type LCState string
 
 const (
@@ -35,28 +27,31 @@ const (
 	ABORT                             LCState = "ABORT"
 )
 
-type LaunchpadSystemStatus struct {
-	ConnectionStatus             string  `json:"connection_status"`
-	CurrentState                 LCState `json:"current_state"`
-	LoadingLinePressureBar       float32 `json:"loading_line_pressure_bar"`
-	GroundPressureBar            float32 `json:"ground_pressure_bar"`
-	GroundTempCelsius            float32 `json:"ground_temp_celsius"`
-	LoadingValveOpen             bool    `json:"loading_valve_open"`
-	LoadingDepressVentValveOpen  bool    `json:"loading_depress_vent_valve_open"`
-	UmbrilicalConnected          bool    `json:"umbrilical_connected"`
-	UmbrilicalFinishedDisconnect bool    `json:"umbrilical_finished_disconnect"`
-	IgniterContinuityOK          bool    `json:"igniter_continuity_ok"`
-	ExternalVentAsDefault        bool    `json:"external_vent_as_default"`
-}
-
-type WeatherData struct {
-	WindSpeedKnt uint8 `json:"wind_speed_knt"`
-}
-
-type SystemStatus struct {
-	OnBoard     OnBoardSystemStatus   `json:"on_board"`
-	Launchpad   LaunchpadSystemStatus `json:"launchpad"`
-	WeatherData WeatherData           `json:"weather_data"`
+type Telemetry struct {
+	ReceivedAt         time.Time `json:"received_at"`
+	ConnectionStatus   string    `json:"connection_status"`
+	MissionTimeHMMSS   int       `json:"mission_time_hmmss"`
+	MissionTimeSeconds int       `json:"mission_time_seconds"`
+	PacketNumber       int       `json:"packet_number"`
+	FSMState           int       `json:"fsm_state"`
+	BatteryPercent     int       `json:"battery_percent"`
+	ADXLY              int       `json:"adxl_y"`
+	IMY                int       `json:"im_y"`
+	RollDegrees        float64   `json:"roll_degrees"`
+	PitchDegrees       float64   `json:"pitch_degrees"`
+	VelocityCMS        int       `json:"velocity_cm_s"`
+	VelocityMS         float64   `json:"velocity_m_s"`
+	BaroAltitudeCM     int       `json:"baro_altitude_cm"`
+	BaroAltitudeM      float64   `json:"baro_altitude_m"`
+	GNSSLatitude       float64   `json:"gnss_latitude"`
+	GNSSLongitude      float64   `json:"gnss_longitude"`
+	GNSSAltitudeM      int       `json:"gnss_altitude_m"`
+	Satellites         int       `json:"satellites"`
+	PressureHPA        int       `json:"pressure_hpa"`
+	PressureKPA        float64   `json:"pressure_kpa"`
+	TemperatureCelsius int       `json:"temperature_celsius"`
+	RawRollTenths      int       `json:"raw_roll_tenths"`
+	RawPitchTenths     int       `json:"raw_pitch_tenths"`
 }
 
 type CommandType string

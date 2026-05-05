@@ -10,7 +10,7 @@ This repository is linked to a [v0](https://v0.app) project. You can continue de
 
 ## Getting Started
 
-First, run the development server:
+First, run the communication backend on `http://localhost:8080`, then run the dashboard development server:
 
 ```bash
 npm run dev
@@ -20,7 +20,17 @@ yarn dev
 pnpm dev
 ```
 
+To visualize the dashboard without the backend or USB telemetry, run:
+
+```bash
+npm run dev:simulated
+```
+
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+
+By default, the dashboard reads telemetry from `http://localhost:8080/telemetry/latest` and `ws://localhost:8080/telemetry`.
+Use `NEXT_PUBLIC_TELEMETRY_API_URL` and `NEXT_PUBLIC_TELEMETRY_WS_URL` to point it at another backend.
+Use `NEXT_PUBLIC_TELEMETRY_MODE=simulated` to force generated telemetry.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 

@@ -45,11 +45,11 @@ function DataItem({ label, value, unit, trend, highlight }: DataItemProps) {
 
 interface AttitudeDisplayProps {
   pitch: number
-  yaw: number
+  imY: number
   roll: number
 }
 
-export function AttitudeDisplay({ pitch, yaw, roll }: AttitudeDisplayProps) {
+export function AttitudeDisplay({ pitch, imY, roll }: AttitudeDisplayProps) {
   return (
     <div className="grid grid-cols-3 gap-2 mb-2">
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
@@ -57,8 +57,8 @@ export function AttitudeDisplay({ pitch, yaw, roll }: AttitudeDisplayProps) {
         <div className="text-base font-mono font-bold text-foreground">{pitch.toFixed(1)}°</div>
       </div>
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
-        <div className="text-xs text-muted-foreground">Yaw</div>
-        <div className="text-base font-mono font-bold text-foreground">{yaw.toFixed(1)}°</div>
+        <div className="text-xs text-muted-foreground">IM Y</div>
+        <div className="text-base font-mono font-bold text-foreground">{imY.toFixed(0)}</div>
       </div>
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
         <div className="text-xs text-muted-foreground">Roll</div>
@@ -92,68 +92,81 @@ export function DataPanel({ title, children, className }: DataPanelProps) {
 
 interface TelemetryGridProps {
   altitude: number
+  gnssAltitude: number
   velocity: number
-  acceleration: number
+  adxlY: number
+  imY: number
+  fsmState: number
+  packetNumber: number
+  pressureHpa: number
   mach: number
   verticalVelocity: number
-  maxQ: number
 }
 
 function TelemetryGridComponent({
   altitude,
+  gnssAltitude,
   velocity,
-  acceleration,
+  adxlY,
+  imY,
+  fsmState,
+  packetNumber,
+  pressureHpa,
   mach,
   verticalVelocity,
-  maxQ,
 }: TelemetryGridProps) {
   return (
     <div className="grid grid-cols-2 gap-2 h-full content-start">
-      <DataItem 
-        label="Altitude" 
-        value={(altitude / 1000).toFixed(2)} 
-        unit="km" 
+      <DataItem
+        label="Baro Altitude"
+        value={(altitude / 1000).toFixed(2)}
+        unit="km"
         highlight
         trend={verticalVelocity > 0 ? 'up' : verticalVelocity < 0 ? 'down' : 'stable'}
       />
-      <DataItem 
-        label="Vertical Vel." 
-        value={verticalVelocity.toFixed(1)} 
+      <DataItem
+        label="Vertical Vel."
+        value={verticalVelocity.toFixed(1)}
         unit="m/s"
         trend={verticalVelocity > 0 ? 'up' : 'down'}
       />
-      <DataItem 
-        label="Ground Speed" 
-        value={velocity.toFixed(0)} 
+      <DataItem
+        label="Velocity"
+        value={velocity.toFixed(2)}
         unit="m/s"
       />
-      <DataItem 
-        label="Mach" 
-        value={mach.toFixed(2)} 
+      <DataItem
+        label="GNSS Altitude"
+        value={gnssAltitude.toFixed(0)}
+        unit="m"
+      />
+      <DataItem
+        label="ADXL Y"
+        value={adxlY.toFixed(0)}
+      />
+      <DataItem
+        label="IM Y"
+        value={imY.toFixed(0)}
+      />
+      <DataItem
+        label="Mach"
+        value={mach.toFixed(2)}
         unit="M"
         highlight={mach > 1}
       />
-      <DataItem 
-        label="Acceleration" 
-        value={acceleration.toFixed(1)} 
-        unit="m/s²"
+      <DataItem
+        label="Pressure"
+        value={pressureHpa.toFixed(0)}
+        unit="hPa"
       />
-      <DataItem 
-        label="G-Force" 
-        value={(Math.abs(acceleration) / 9.81).toFixed(2)} 
-        unit="G"
-        highlight={Math.abs(acceleration) / 9.81 > 3}
+      <DataItem
+        label="FSM State"
+        value={fsmState.toFixed(0)}
       />
-      {maxQ > 0 && (
-        <div className="col-span-2">
-          <DataItem 
-            label="Max Q" 
-            value={maxQ.toFixed(0)} 
-            unit="kPa"
-            highlight
-          />
-        </div>
-      )}
+      <DataItem
+        label="Packet"
+        value={packetNumber.toFixed(0)}
+      />
     </div>
   )
 }

@@ -4,17 +4,26 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 
 export interface TelemetryData {
   timestamp: number
+  receivedAt: string
+  connectionStatus: string
   missionTime: number
+  missionTimeHMMSS: number
+  packetNumber: number
+  fsmState: number
   altitude: number
   velocity: number
   acceleration: number
+  adxlY: number
+  imY: number
   pitch: number
   yaw: number
   roll: number
   temperature: number
   pressure: number
+  pressureHpa: number
   latitude: number
   longitude: number
+  gnssAltitude: number
   satellites: number
   signalStrength: number
   batteryLevel: number
@@ -30,210 +39,453 @@ export interface HistoricalData {
   acceleration: number
 }
 
-const LAUNCH_LAT = 28.5729
-const LAUNCH_LNG = -80.6490
+type BackendTelemetry = Record<string, unknown>
+type TelemetryMode = 'live' | 'simulated'
 
-// Simulated flight phases
-function getFlightPhase(missionTime: number): string {
+const DEFAULT_API_URL = 'http://localhost:8080'
+const RECONNECT_DELAY_MS = 1000
+const SIMULATED_UPDATE_INTERVAL_MS = 100
+const SIMULATED_LAUNCH_LAT = 28.5729
+const SIMULATED_LAUNCH_LNG = -80.6490
+
+function getTelemetryApiUrl() {
+  return trimTrailingSlash(process.env.NEXT_PUBLIC_TELEMETRY_API_URL || DEFAULT_API_URL)
+}
+
+function getTelemetryMode(): TelemetryMode {
+  const mode = process.env.NEXT_PUBLIC_TELEMETRY_MODE?.toLowerCase()
+  return mode === 'simulated' || mode === 'simulation' || mode === 'mock' ? 'simulated' : 'live'
+}
+
+function getTelemetryWebSocketUrl() {
+  const explicitUrl = process.env.NEXT_PUBLIC_TELEMETRY_WS_URL
+  if (explicitUrl) return explicitUrl
+
+  try {
+    const apiUrl = new URL(getTelemetryApiUrl())
+    apiUrl.protocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'
+    apiUrl.pathname = '/telemetry'
+    apiUrl.search = ''
+    apiUrl.hash = ''
+    return apiUrl.toString()
+  } catch {
+    return 'ws://localhost:8080/telemetry'
+  }
+}
+
+function trimTrailingSlash(value: string) {
+  return value.replace(/\/+$/, '')
+}
+
+function isRecord(value: unknown): value is BackendTelemetry {
+  return typeof value === 'object' && value !== null
+}
+
+function readNumber(record: BackendTelemetry, key: string): number | null {
+  const value = record[key]
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+function readString(record: BackendTelemetry, key: string): string | null {
+  const value = record[key]
+  return typeof value === 'string' ? value : null
+}
+
+function getSimulatedFlightPhase(missionTime: number): string {
+  if (missionTime < 5) return 'Standby'
   if (missionTime < 10) return 'Ignition'
-  if (missionTime < 60) return 'Ascent'
-  if (missionTime < 120) return 'MaxQ'
-  if (missionTime < 180) return 'MECO'
-  if (missionTime < 240) return 'Coast'
-  return 'Descent'
+  if (missionTime < 45) return 'Ascent'
+  if (missionTime < 75) return 'Coast'
+  if (missionTime < 120) return 'Descent'
+  return 'Landed'
 }
 
-// Smoothed noise that doesn't jitter as much
-function smoothNoise(seed: number, amplitude: number = 1): number {
-  return Math.sin(seed * 0.1) * amplitude * 0.5 + Math.sin(seed * 0.23) * amplitude * 0.3 + Math.sin(seed * 0.47) * amplitude * 0.2
+function getSimulatedFSMState(phase: string): number {
+  switch (phase) {
+    case 'Standby': return 0
+    case 'Ignition': return 1
+    case 'Ascent': return 2
+    case 'Coast': return 3
+    case 'Descent': return 4
+    case 'Landed': return 5
+    default: return 0
+  }
 }
 
-// Generate realistic telemetry based on flight phase
-function generateTelemetry(missionTime: number): Omit<TelemetryData, 'timestamp'> {
-  const phase = getFlightPhase(missionTime)
-  const noise = (amp: number = 1) => smoothNoise(missionTime * 10, amp)
-  
+function smoothNoise(seed: number, amplitude = 1): number {
+  return Math.sin(seed * 0.1) * amplitude * 0.5
+    + Math.sin(seed * 0.23) * amplitude * 0.3
+    + Math.sin(seed * 0.47) * amplitude * 0.2
+}
+
+function missionTimeToHMMSS(missionTime: number): number {
+  const totalSeconds = Math.max(0, Math.floor(missionTime))
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  return hours * 10000 + minutes * 100 + seconds
+}
+
+function generateSimulatedTelemetryPayload(missionTime: number, packetNumber: number): BackendTelemetry {
+  const phase = getSimulatedFlightPhase(missionTime)
+  const noise = (amplitude = 1) => smoothNoise(missionTime * 10, amplitude)
+
   let altitude = 0
   let velocity = 0
-  let acceleration = 0
+  let accelerationMS2 = 0
   let pitch = 90
-  let yaw = 0
   let roll = 0
-  let verticalVelocity = 0
-  
+
   switch (phase) {
+    case 'Standby':
+      altitude = Math.max(0, noise(0.2))
+      velocity = Math.max(0, noise(0.1))
+      accelerationMS2 = noise(0.05)
+      pitch = 90 + noise(0.2)
+      roll = noise(0.3)
+      break
     case 'Ignition':
-      altitude = Math.max(0, missionTime * 10 + noise(2))
-      velocity = Math.max(0, missionTime * 15 + noise(3))
-      acceleration = 15 + noise(1)
-      pitch = 90 - missionTime * 0.5
-      verticalVelocity = velocity * 0.95
+      altitude = Math.max(0, (missionTime - 5) * 8 + noise(1))
+      velocity = Math.max(0, (missionTime - 5) * 16 + noise(2))
+      accelerationMS2 = 18 + noise(1.5)
+      pitch = 90 - (missionTime - 5) * 0.8 + noise(0.3)
+      roll = noise(2)
       break
     case 'Ascent':
-      altitude = Math.max(0, 100 + (missionTime - 10) * 200 + noise(5))
-      velocity = Math.max(0, 150 + (missionTime - 10) * 30 + noise(5))
-      acceleration = 25 + Math.sin(missionTime * 0.1) * 5 + noise(1)
-      pitch = 85 - (missionTime - 10) * 0.8
-      yaw = Math.sin(missionTime * 0.05) * 3 + noise(0.5)
-      roll = Math.sin(missionTime * 0.08) * 5 + noise(1)
-      verticalVelocity = velocity * Math.cos((90 - pitch) * Math.PI / 180)
-      break
-    case 'MaxQ':
-      altitude = Math.max(0, 10100 + (missionTime - 60) * 300 + noise(10))
-      velocity = Math.max(0, 1650 + (missionTime - 60) * 20 + noise(8))
-      acceleration = 30 - (missionTime - 60) * 0.1 + noise(1.5)
-      pitch = 45 - (missionTime - 60) * 0.3
-      yaw = Math.sin(missionTime * 0.03) * 2 + noise(0.3)
-      roll = Math.sin(missionTime * 0.05) * 3 + noise(0.5)
-      verticalVelocity = velocity * Math.cos((90 - pitch) * Math.PI / 180)
-      break
-    case 'MECO':
-      altitude = Math.max(0, 28100 + (missionTime - 120) * 250 + noise(15))
-      velocity = Math.max(0, 2850 + (missionTime - 120) * 10 + noise(10))
-      acceleration = 20 - (missionTime - 120) * 0.2 + noise(1)
-      pitch = 27 - (missionTime - 120) * 0.2
-      yaw = Math.sin(missionTime * 0.02) * 1.5 + noise(0.3)
-      roll = Math.sin(missionTime * 0.03) * 2 + noise(0.4)
-      verticalVelocity = velocity * Math.cos((90 - pitch) * Math.PI / 180)
+      altitude = Math.max(0, 40 + (missionTime - 10) * 95 + noise(8))
+      velocity = Math.max(0, 80 + (missionTime - 10) * 7 + noise(4))
+      accelerationMS2 = 24 - (missionTime - 10) * 0.12 + noise(1.2)
+      pitch = 86 - (missionTime - 10) * 1.1 + noise(0.6)
+      roll = Math.sin(missionTime * 0.35) * 12 + noise(1)
       break
     case 'Coast':
-      altitude = Math.max(0, 43100 + (missionTime - 180) * 100 + noise(20))
-      velocity = Math.max(0, 3450 - (missionTime - 180) * 2 + noise(12))
-      acceleration = noise(0.3)
-      pitch = 15 - (missionTime - 180) * 0.1
-      yaw = Math.sin(missionTime * 0.01) * 1 + noise(0.2)
-      roll = Math.sin(missionTime * 0.02) * 1 + noise(0.2)
-      verticalVelocity = velocity * Math.cos((90 - pitch) * Math.PI / 180)
+      altitude = Math.max(0, 3365 + (missionTime - 45) * 35 + noise(12))
+      velocity = Math.max(0, 325 - (missionTime - 45) * 4.2 + noise(5))
+      accelerationMS2 = -1.5 + noise(0.4)
+      pitch = 48 - (missionTime - 45) * 0.7 + noise(0.8)
+      roll = Math.sin(missionTime * 0.25) * 9 + noise(0.8)
       break
     case 'Descent':
-      altitude = Math.max(0, 49100 - (missionTime - 240) * 150 + noise(25))
-      velocity = Math.max(0, 3330 - (missionTime - 240) * 10 + noise(15))
-      acceleration = -5 + noise(0.5)
-      pitch = 3 + Math.sin(missionTime * 0.05) * 2
-      yaw = Math.sin(missionTime * 0.02) * 2 + noise(0.4)
-      roll = Math.sin(missionTime * 0.03) * 3 + noise(0.5)
-      verticalVelocity = -150 + noise(5)
+      altitude = Math.max(0, 4415 - (missionTime - 75) * 88 + noise(14))
+      velocity = Math.max(0, 190 - (missionTime - 75) * 2.8 + noise(5))
+      accelerationMS2 = -6 + noise(0.8)
+      pitch = Math.max(0, 27 - (missionTime - 75) * 0.4 + noise(0.8))
+      roll = Math.sin(missionTime * 0.3) * 15 + noise(1.2)
+      break
+    default:
+      altitude = Math.max(0, noise(0.3))
+      velocity = Math.max(0, noise(0.2))
+      accelerationMS2 = noise(0.08)
+      pitch = 0 + noise(0.5)
+      roll = noise(1)
       break
   }
-  
-  // Calculate position based on trajectory
-  const distance = missionTime * 0.5 // km from launch site
-  const bearing = 85 * (Math.PI / 180) // Heading east-southeast
-  const latOffset = (distance / 111) * Math.cos(bearing)
-  const lngOffset = (distance / (111 * Math.cos(LAUNCH_LAT * Math.PI / 180))) * Math.sin(bearing)
-  
-  // Environmental data with proper bounds
-  const altitudeKm = Math.max(0, altitude) / 1000
-  const tempAtAltitude = Math.max(-80, Math.min(50, 15 - altitudeKm * 6.5 + noise(1)))
-  
-  // Pressure calculation with safe bounds to prevent NaN
-  const pressureRatio = Math.max(0, Math.min(1, 1 - (altitude / 44330)))
-  const pressureAtAltitude = Math.max(0.001, 101.325 * Math.pow(pressureRatio, 5.255))
-  
+
+  const distanceKm = Math.min(10, missionTime * 0.08)
+  const bearing = 82 * (Math.PI / 180)
+  const latOffset = (distanceKm / 111) * Math.cos(bearing)
+  const lngOffset = (distanceKm / (111 * Math.cos(SIMULATED_LAUNCH_LAT * Math.PI / 180))) * Math.sin(bearing)
+  const pressureKpa = Math.max(35, 101.325 * Math.pow(Math.max(0, 1 - altitude / 44330), 5.255))
+  const temperature = Math.max(-25, Math.min(35, 24 - (altitude / 1000) * 5.2 + noise(0.8)))
+
   return {
+    received_at: new Date().toISOString(),
+    connection_status: 'OK',
+    mission_time_hmmss: missionTimeToHMMSS(missionTime),
+    mission_time_seconds: missionTime,
+    packet_number: packetNumber,
+    fsm_state: getSimulatedFSMState(phase),
+    battery_percent: Math.max(35, Math.round(96 - missionTime * 0.12 + noise(0.5))),
+    adxl_y: Math.round(accelerationMS2 * 60),
+    im_y: Math.round(Math.sin(missionTime * 0.7) * 180 + noise(12)),
+    roll_degrees: roll,
+    pitch_degrees: pitch,
+    velocity_m_s: velocity,
+    baro_altitude_m: altitude,
+    gnss_latitude: SIMULATED_LAUNCH_LAT + latOffset,
+    gnss_longitude: SIMULATED_LAUNCH_LNG + lngOffset,
+    gnss_altitude_m: Math.round(altitude + noise(3)),
+    satellites: Math.max(0, 10 + Math.floor(Math.abs(noise(4)))),
+    pressure_kpa: pressureKpa,
+    pressure_hpa: Math.round(pressureKpa * 10),
+    temperature_celsius: Math.round(temperature),
+  }
+}
+
+function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | null): TelemetryData | null {
+  if (!isRecord(payload)) return null
+
+  const receivedAt = readString(payload, 'received_at') || new Date().toISOString()
+  const timestamp = Date.parse(receivedAt)
+  const missionTime = readNumber(payload, 'mission_time_seconds')
+  const missionTimeHMMSS = readNumber(payload, 'mission_time_hmmss')
+  const packetNumber = readNumber(payload, 'packet_number')
+  const fsmState = readNumber(payload, 'fsm_state')
+  const batteryLevel = readNumber(payload, 'battery_percent')
+  const adxlY = readNumber(payload, 'adxl_y')
+  const imY = readNumber(payload, 'im_y')
+  const roll = readNumber(payload, 'roll_degrees')
+  const pitch = readNumber(payload, 'pitch_degrees')
+  const velocity = readNumber(payload, 'velocity_m_s')
+  const altitude = readNumber(payload, 'baro_altitude_m')
+  const latitude = readNumber(payload, 'gnss_latitude')
+  const longitude = readNumber(payload, 'gnss_longitude')
+  const gnssAltitude = readNumber(payload, 'gnss_altitude_m')
+  const satellites = readNumber(payload, 'satellites')
+  const pressure = readNumber(payload, 'pressure_kpa')
+  const pressureHpa = readNumber(payload, 'pressure_hpa')
+  const temperature = readNumber(payload, 'temperature_celsius')
+
+  if (
+    missionTime === null ||
+    missionTimeHMMSS === null ||
+    packetNumber === null ||
+    fsmState === null ||
+    batteryLevel === null ||
+    adxlY === null ||
+    imY === null ||
+    roll === null ||
+    pitch === null ||
+    velocity === null ||
+    altitude === null ||
+    latitude === null ||
+    longitude === null ||
+    gnssAltitude === null ||
+    satellites === null ||
+    pressure === null ||
+    pressureHpa === null ||
+    temperature === null
+  ) {
+    return null
+  }
+
+  const elapsedSeconds = previous ? missionTime - previous.missionTime : 0
+  const verticalVelocity = previous && elapsedSeconds > 0
+    ? (altitude - previous.altitude) / elapsedSeconds
+    : previous?.verticalVelocity || 0
+  const connectionStatus = readString(payload, 'connection_status') || 'OK'
+  const telemetryFresh = connectionStatus === 'OK'
+
+  return {
+    timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+    receivedAt,
+    connectionStatus,
     missionTime,
-    altitude: Math.max(0, altitude),
-    velocity: Math.max(0, velocity),
-    acceleration,
-    pitch: Math.max(-90, Math.min(90, pitch)),
-    yaw,
+    missionTimeHMMSS,
+    packetNumber,
+    fsmState,
+    altitude,
+    velocity,
+    acceleration: adxlY,
+    adxlY,
+    imY,
+    pitch,
+    yaw: 0,
     roll,
-    temperature: tempAtAltitude,
-    pressure: pressureAtAltitude,
-    latitude: LAUNCH_LAT + latOffset,
-    longitude: LAUNCH_LNG + lngOffset,
-    satellites: 12 + Math.floor(Math.abs(smoothNoise(missionTime, 4))),
-    signalStrength: Math.max(20, Math.min(100, 85 - (altitude / 1000) * 0.5 + noise(2))),
-    batteryLevel: Math.max(10, Math.min(100, 95 - missionTime * 0.1 + noise(0.5))),
-    maxQ: altitude > 10000 && altitude < 15000 ? velocity * 0.5 : 0,
+    temperature,
+    pressure,
+    pressureHpa,
+    latitude,
+    longitude,
+    gnssAltitude,
+    satellites,
+    signalStrength: telemetryFresh ? 100 : 0,
+    batteryLevel,
+    maxQ: 0,
     mach: Math.max(0, velocity / 343),
     verticalVelocity,
   }
 }
 
-export function useTelemetry(updateInterval = 100) {
+function getPhaseLabel(telemetry: TelemetryData | null, connected: boolean) {
+  if (!connected) return 'Disconnected'
+  if (!telemetry) return 'Waiting'
+  if (telemetry.connectionStatus !== 'OK') return 'Stale'
+  return `FSM ${telemetry.fsmState}`
+}
+
+export function useTelemetry() {
+  const telemetryMode = getTelemetryMode()
+  const isSimulated = telemetryMode === 'simulated'
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null)
-  const [phase, setPhase] = useState<string>('Ignition')
+  const [phase, setPhase] = useState<string>('Waiting')
   const [history, setHistory] = useState<HistoricalData[]>([])
-  const [flightPath, setFlightPath] = useState<[number, number][]>([[LAUNCH_LAT, LAUNCH_LNG]])
-  const [isConnected, setIsConnected] = useState(true)
-  const [missionTime, setMissionTime] = useState(0)
+  const [flightPath, setFlightPath] = useState<[number, number][]>([])
+  const [launchPosition, setLaunchPosition] = useState<[number, number] | null>(null)
+  const [isConnected, setIsConnected] = useState(false)
   const [isRunning, setIsRunning] = useState(true)
   const lastHistoryTime = useRef(-1)
+  const telemetryRef = useRef<TelemetryData | null>(null)
+  const isRunningRef = useRef(true)
+  const simulatedMissionTimeRef = useRef(0)
+  const simulatedPacketRef = useRef(0)
 
-  const resetMission = useCallback(() => {
-    setMissionTime(0)
-    setHistory([])
-    setFlightPath([[LAUNCH_LAT, LAUNCH_LNG]])
-    setIsRunning(true)
-    lastHistoryTime.current = -1
+  const processTelemetry = useCallback((payload: unknown) => {
+    if (!isRunningRef.current) return
+
+    const nextTelemetry = normalizeTelemetryPayload(payload, telemetryRef.current)
+    if (!nextTelemetry) return
+
+    telemetryRef.current = nextTelemetry
+    setTelemetry(nextTelemetry)
+
+    const telemetryFresh = nextTelemetry.connectionStatus === 'OK'
+    setIsConnected(telemetryFresh)
+    setPhase(getPhaseLabel(nextTelemetry, telemetryFresh))
+
+    const position: [number, number] = [nextTelemetry.latitude, nextTelemetry.longitude]
+    setLaunchPosition(current => current || position)
+    setFlightPath(current => [...current, position].slice(-600))
+
+    const currentSecond = Math.floor(nextTelemetry.missionTime)
+    if (currentSecond > lastHistoryTime.current) {
+      lastHistoryTime.current = currentSecond
+      setHistory(current => [
+        ...current,
+        {
+          time: currentSecond,
+          altitude: nextTelemetry.altitude,
+          velocity: nextTelemetry.velocity,
+          acceleration: nextTelemetry.adxlY,
+        },
+      ].slice(-300))
+    }
   }, [])
 
+  const resetMission = useCallback(() => {
+    const current = telemetryRef.current
+    const currentPosition = !isSimulated && current ? [current.latitude, current.longitude] as [number, number] : null
+
+    if (isSimulated) {
+      simulatedMissionTimeRef.current = 0
+      simulatedPacketRef.current = 0
+      telemetryRef.current = null
+      setTelemetry(null)
+      setPhase('Simulated')
+      setIsConnected(true)
+    }
+
+    lastHistoryTime.current = -1
+    setHistory([])
+    setFlightPath(currentPosition ? [currentPosition] : [])
+    setLaunchPosition(currentPosition)
+    setIsRunning(true)
+    isRunningRef.current = true
+  }, [isSimulated])
+
   const togglePause = useCallback(() => {
-    setIsRunning(prev => !prev)
+    setIsRunning(current => {
+      const next = !current
+      isRunningRef.current = next
+      return next
+    })
   }, [])
 
   useEffect(() => {
-    if (!isRunning) return
+    isRunningRef.current = isRunning
+  }, [isRunning])
+
+  useEffect(() => {
+    if (isSimulated) return
+
+    const controller = new AbortController()
+
+    fetch(`${getTelemetryApiUrl()}/telemetry/latest`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(payload => {
+        if (payload) processTelemetry(payload)
+      })
+      .catch(() => {
+        setIsConnected(false)
+        setPhase(getPhaseLabel(telemetryRef.current, false))
+      })
+
+    return () => controller.abort()
+  }, [isSimulated, processTelemetry])
+
+  useEffect(() => {
+    if (isSimulated) return
+
+    let socket: WebSocket | null = null
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let closedByEffect = false
+
+    const connect = () => {
+      socket = new WebSocket(getTelemetryWebSocketUrl())
+
+      socket.onopen = () => {
+        setIsConnected(true)
+        setPhase(getPhaseLabel(telemetryRef.current, true))
+      }
+
+      socket.onmessage = event => {
+        try {
+          processTelemetry(JSON.parse(event.data))
+        } catch {
+          // Ignore malformed browser-side messages; backend health exposes parser errors.
+        }
+      }
+
+      socket.onclose = () => {
+        setIsConnected(false)
+        setPhase(getPhaseLabel(telemetryRef.current, false))
+
+        if (!closedByEffect) {
+          reconnectTimer = setTimeout(connect, RECONNECT_DELAY_MS)
+        }
+      }
+
+      socket.onerror = () => {
+        socket?.close()
+      }
+    }
+
+    connect()
+
+    return () => {
+      closedByEffect = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      socket?.close()
+    }
+  }, [isSimulated, processTelemetry])
+
+  useEffect(() => {
+    if (!isSimulated) return
+
+    setIsConnected(true)
+    setPhase('Simulated')
 
     const interval = setInterval(() => {
-      setMissionTime(prev => {
-        const newTime = prev + updateInterval / 1000
-        
-        const data = generateTelemetry(newTime)
-        const fullData: TelemetryData = {
-          ...data,
-          timestamp: Date.now(),
-        }
-        
-        setTelemetry(fullData)
-        setPhase(getFlightPhase(newTime))
-        
-        // Update history every second (not on every tick)
-        const currentSecond = Math.floor(newTime)
-        if (currentSecond > lastHistoryTime.current) {
-          lastHistoryTime.current = currentSecond
-          
-          setHistory(h => {
-            const newHistory = [...h, {
-              time: currentSecond,
-              altitude: data.altitude,
-              velocity: data.velocity,
-              acceleration: data.acceleration,
-            }]
-            // Keep last 5 minutes of data
-            return newHistory.slice(-300)
-          })
-          
-          setFlightPath(fp => {
-            const newPath = [...fp, [data.latitude, data.longitude] as [number, number]]
-            return newPath.slice(-600)
-          })
-        }
-        
-        // Simulate rare connection issues
-        if (Math.random() < 0.0005) {
-          setIsConnected(false)
-          setTimeout(() => setIsConnected(true), 500)
-        }
-        
-        return newTime
-      })
-    }, updateInterval)
+      if (!isRunningRef.current) return
+
+      simulatedMissionTimeRef.current += SIMULATED_UPDATE_INTERVAL_MS / 1000
+      simulatedPacketRef.current += 1
+
+      const missionTime = simulatedMissionTimeRef.current
+      const simulatedPhase = getSimulatedFlightPhase(missionTime)
+
+      processTelemetry(generateSimulatedTelemetryPayload(missionTime, simulatedPacketRef.current))
+      setPhase(`SIM ${simulatedPhase}`)
+    }, SIMULATED_UPDATE_INTERVAL_MS)
 
     return () => clearInterval(interval)
-  }, [updateInterval, isRunning])
+  }, [isSimulated, processTelemetry])
 
   return {
     telemetry,
-    phase, 
+    phase,
     history,
     flightPath,
     isConnected,
-    missionTime,
+    missionTime: telemetry?.missionTime || 0,
     isRunning,
     resetMission,
     togglePause,
-    launchPosition: [LAUNCH_LAT, LAUNCH_LNG] as [number, number],
+    launchPosition: launchPosition || ([telemetry?.latitude || 0, telemetry?.longitude || 0] as [number, number]),
   }
 }

@@ -3,8 +3,8 @@
 A safer replacement for the original communication backend.
 
 What it does:
-- reads raw telemetry from a serial/XBee link
-- parses launch-control telemetry into structured JSON
+- reads raw telemetry from a USB serial link
+- parses the fixed-width flight telemetry packet into structured JSON
 - broadcasts live status updates over WebSocket and SSE
 - accepts typed or raw commands over HTTP and writes them to the serial link
 - exposes health and latest-status endpoints for dashboards and ops tooling
@@ -21,8 +21,11 @@ Why this version is safer:
 Endpoints:
 - `GET /healthz`
 - `GET /status/latest`
-- `GET /system_status` WebSocket stream
-- `GET /events/system_status` SSE stream
+- `GET /telemetry/latest`
+- `GET /telemetry` WebSocket stream
+- `GET /events/telemetry` SSE stream
+- `GET /system_status` WebSocket stream alias
+- `GET /events/system_status` SSE stream alias
 - `POST /command`
 
 Run:
@@ -60,4 +63,7 @@ Command payload examples:
 
 Notes:
 - This module keeps the same core responsibilities as the old backend, but its implementation is intentionally stricter and more fault-tolerant.
-- The parser keeps compatibility with the existing fixed-width protocol and also tolerates 2- or 3-digit wind-speed fields before the trailing `|`.
+- Telemetry RX expects one newline-terminated packet with 16 fixed-width integer fields, each 6 ASCII characters wide.
+- The parsed packet length is 96 bytes after removing `\n`; on the wire it is 97 bytes including the newline.
+- Field order is `mission_time_hmmss`, `packet_number`, `fsm_state`, `battery_percent`, `adxl_y`, `im_y`, `roll_x10`, `pitch_x10`, `velocity_cm_s`, `baro_altitude_cm`, `gnss_lat_ddmmss`, `gnss_lon_ddmmss`, `gnss_altitude_m`, `satellites`, `pressure_hpa`, `temperature_celsius`.
+- GNSS latitude is interpreted as north and longitude as west.

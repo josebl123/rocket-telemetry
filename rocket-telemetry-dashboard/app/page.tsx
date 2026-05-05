@@ -36,7 +36,7 @@ export default function Dashboard() {
     resetMission,
     togglePause,
     launchPosition,
-  } = useTelemetry(100)
+  } = useTelemetry()
 
   if (!telemetry) {
     return (
@@ -59,6 +59,7 @@ export default function Dashboard() {
         isConnected={isConnected}
         signalStrength={telemetry.signalStrength}
         batteryLevel={telemetry.batteryLevel}
+        connectionStatus={telemetry.connectionStatus}
       />
 
       {/* Main Dashboard Grid */}
@@ -78,12 +79,12 @@ export default function Dashboard() {
           </DataPanel>
           
           {/* Gauges Panel */}
-          <DataPanel title="Propulsion Metrics" className="flex-[1.5]">
+          <DataPanel title="Flight Metrics" className="flex-[1.5]">
             <div className="h-full flex flex-col">
               <div className="flex-1 flex items-center justify-around">
                 <SpeedDial
                   value={telemetry.velocity}
-                  maxValue={4000}
+                  maxValue={300}
                   unit="m/s"
                   label="Velocity"
                   secondaryValue={telemetry.mach}
@@ -91,12 +92,10 @@ export default function Dashboard() {
                   size={120}
                 />
                 <SpeedDial
-                  value={Math.abs(telemetry.acceleration)}
-                  maxValue={50}
-                  unit="m/s²"
-                  label="Acceleration"
-                  secondaryValue={Math.abs(telemetry.acceleration) / 9.81}
-                  secondaryLabel="G"
+                  value={Math.abs(telemetry.adxlY)}
+                  maxValue={2000}
+                  unit="raw"
+                  label="ADXL Y"
                   size={120}
                 />
               </div>
@@ -119,11 +118,15 @@ export default function Dashboard() {
           <DataPanel title="Telemetry Data" className="flex-1">
             <TelemetryGrid
               altitude={telemetry.altitude}
+              gnssAltitude={telemetry.gnssAltitude}
               velocity={telemetry.velocity}
-              acceleration={telemetry.acceleration}
+              adxlY={telemetry.adxlY}
+              imY={telemetry.imY}
+              fsmState={telemetry.fsmState}
+              packetNumber={telemetry.packetNumber}
+              pressureHpa={telemetry.pressureHpa}
               mach={telemetry.mach}
               verticalVelocity={telemetry.verticalVelocity}
-              maxQ={telemetry.maxQ}
             />
           </DataPanel>
           
@@ -136,7 +139,7 @@ export default function Dashboard() {
               className="flex-1 hover:text-white/80"
             >
               {isRunning ? <Pause className="w-4 h-4 mr-2" /> : <Play className="w-4 h-4 mr-2" />}
-              {isRunning ? 'Pause Simulation' : 'Resume Simulation'}
+              {isRunning ? 'Pause Stream' : 'Resume Stream'}
             </Button>
             <Button 
               variant="outline" 
@@ -145,7 +148,7 @@ export default function Dashboard() {
               className="flex-1 hover:text-white/80"
             >
               <RotateCcw className="w-4 h-4 mr-2" />
-              Reset Mission
+              Reset Trace
             </Button>
           </div>
         </div>
@@ -155,7 +158,7 @@ export default function Dashboard() {
           <div className="h-full flex flex-col">
             <AttitudeDisplay
               pitch={telemetry.pitch}
-              yaw={telemetry.yaw}
+              imY={telemetry.imY}
               roll={telemetry.roll}
             />
             <div className="flex-1 min-h-0">
