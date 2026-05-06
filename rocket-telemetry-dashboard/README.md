@@ -1,45 +1,138 @@
 # rocket-telemetry-dashboard
 
-This is a [Next.js](https://nextjs.org) project bootstrapped with [v0](https://v0.app).
+`rocket-telemetry-dashboard` is the Next.js frontend for the Rocket Telemetry stack. It can run against the live Go backend or generate simulated telemetry locally for UI review without USB hardware.
 
-## Built with v0
+## Modes
 
-This repository is linked to a [v0](https://v0.app) project. You can continue developing by visiting the link below -- start new chats to make changes, and v0 will push commits directly to this repo. Every merge to `main` will automatically deploy.
+- Live mode: reads `GET /telemetry/latest` and `ws://.../telemetry` from `communication-module-safe`.
+- Simulated mode: generates telemetry in the browser using the same normalized frontend data path.
 
-[Continue working on v0 →](https://v0.app/chat/projects/prj_rtleI6akjjGGjYznON5Obx7XeArC)
+## Quick Start
 
-## Getting Started
-
-First, run the communication backend on `http://localhost:8080`, then run the dashboard development server:
+Install dependencies:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
+npm install
 ```
 
-To visualize the dashboard without the backend or USB telemetry, run:
+Run with generated telemetry:
 
 ```bash
 npm run dev:simulated
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Run against the live backend:
 
-By default, the dashboard reads telemetry from `http://localhost:8080/telemetry/latest` and `ws://localhost:8080/telemetry`.
-Use `NEXT_PUBLIC_TELEMETRY_API_URL` and `NEXT_PUBLIC_TELEMETRY_WS_URL` to point it at another backend.
-Use `NEXT_PUBLIC_TELEMETRY_MODE=simulated` to force generated telemetry.
+```bash
+npm run dev
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Open `http://localhost:3000`.
 
-## Learn More
+## Live Backend Setup
 
-To learn more, take a look at the following resources:
+Start the backend separately:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-- [v0 Documentation](https://v0.app/docs) - learn about v0 and how to use it.
+```bash
+cd ../communication-module-safe
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
 
-<a href="https://v0.app/chat/api/kiro/clone/josebl123/rocket-telemetry-dashboard" alt="Open in Kiro"><img src="https://pdgvvgmkdvyeydso.public.blob.vercel-storage.com/open%20in%20kiro.svg?sanitize=true" /></a>
+The dashboard defaults to:
+
+- HTTP: `http://localhost:8080/telemetry/latest`
+- WebSocket: `ws://localhost:8080/telemetry`
+
+## Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `NEXT_PUBLIC_TELEMETRY_MODE` | `live` | set to `simulated`, `simulation`, or `mock` for generated telemetry |
+| `NEXT_PUBLIC_TELEMETRY_API_URL` | `http://localhost:8080` | backend HTTP base URL |
+| `NEXT_PUBLIC_TELEMETRY_WS_URL` | derived from API URL | explicit WebSocket telemetry URL |
+
+Examples:
+
+```bash
+NEXT_PUBLIC_TELEMETRY_MODE=simulated npm run dev
+```
+
+```bash
+NEXT_PUBLIC_TELEMETRY_API_URL=http://192.168.1.50:8080 npm run dev
+```
+
+## Scripts
+
+| Script | Description |
+|---|---|
+| `npm run dev` | start Next.js in live mode |
+| `npm run dev:simulated` | start Next.js with generated telemetry |
+| `npm run build` | production build |
+| `npm run start` | start a production build |
+| `npm run lint` | run ESLint |
+
+## Telemetry Mapping
+
+The hook in `hooks/use-telemetry.ts` normalizes backend JSON into the UI model.
+
+Direct backend fields displayed:
+
+- mission time
+- packet number
+- FSM state
+- battery percent
+- ADXL Y
+- IIM Y
+- roll
+- pitch
+- velocity
+- barometric altitude
+- GNSS latitude/longitude
+- GNSS altitude
+- satellites
+- pressure
+- temperature
+
+Frontend-derived fields:
+
+- vertical velocity: computed from barometric altitude over mission time
+- Mach: computed as `velocity_m_s / 343`
+- flight path: accumulated GNSS positions
+- link state: based on backend/WebSocket connection and backend `connection_status`
+
+Known telemetry gaps:
+
+- The payload does not include explicit yaw, so the 3D model receives `yaw = 0`.
+- `ADXL Y` and `IIM Y` are displayed as raw values until firmware confirms units/scaling.
+- Temperature is interpreted as Celsius.
+
+## Simulated Telemetry
+
+Simulated mode generates realistic-enough packet-shaped data for layout and interaction work. It exercises the same normalization and dashboard components as live mode, but it does not validate backend serial parsing.
+
+## Development Notes
+
+- The app uses Next.js, React, Tailwind CSS, Leaflet, Recharts, and React Three Fiber.
+- Map rendering and the 3D rocket model are loaded dynamically because they depend on browser APIs.
+- The primary dashboard page lives in `app/page.tsx`.
+- Telemetry wiring lives in `hooks/use-telemetry.ts`.
+
+## Verification
+
+```bash
+npm run build
+```
+
+Type-only check:
+
+```bash
+./node_modules/.bin/tsc --noEmit --incremental false
+```
+
+## v0 Note
+
+This dashboard originated from a v0-generated project. The v0 project link is kept here for continuity:
+
+[Continue working on v0](https://v0.app/chat/projects/prj_rtleI6akjjGGjYznON5Obx7XeArC)

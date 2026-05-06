@@ -1,17 +1,9 @@
 # Rocket Telemetry
 
-Rocket Telemetry is a two-part project for monitoring and operating a rocket telemetry stack:
+Rocket Telemetry is a two-part stack for receiving rocket telemetry over USB serial and visualizing it in a live operations dashboard.
 
-- `communication-module-safe`: a Go service that reads telemetry from a USB serial link, parses it into structured flight telemetry, streams updates to clients, and sends commands back over serial.
-- `rocket-telemetry-dashboard`: a Next.js dashboard for visualizing mission status, vehicle attitude, map position, and flight metrics.
-
-## Current Status
-
-The repository already contains both the backend and the dashboard, but they are not fully wired together yet.
-
-- The Go backend exposes real telemetry and command endpoints over HTTP, WebSocket, and SSE.
-- The Next.js dashboard consumes the backend telemetry stream from `rocket-telemetry-dashboard/hooks/use-telemetry.ts`.
-- The backend expects the current 16-field fixed-width ASCII telemetry payload over USB serial.
+- `communication-module-safe`: Go backend that reads the USB serial stream, parses fixed-width telemetry packets, stores the latest valid frame, exposes health/API endpoints, and broadcasts live updates.
+- `rocket-telemetry-dashboard`: Next.js frontend that consumes the backend stream or generates simulated telemetry for UI visualization without hardware.
 
 ## Repository Layout
 
@@ -21,40 +13,47 @@ The repository already contains both the backend and the dashboard, but they are
 └── rocket-telemetry-dashboard/  Next.js operations dashboard
 ```
 
-## Architecture
+## Data Flow
 
 ```text
-USB serial device
+USB serial telemetry source
         |
         v
 communication-module-safe
-  - reads frames
-  - parses 16-field fixed-width telemetry packets
-  - stores latest valid status
-  - broadcasts updates
-  - accepts typed/raw commands
+  - reads newline-terminated serial frames
+  - parses 16 fixed-width ASCII integer fields
+  - stores latest valid telemetry
+  - broadcasts WebSocket/SSE updates
+  - exposes health/latest endpoints
         |
         +--> GET /telemetry/latest
-        +--> GET /telemetry              (WebSocket)
-        +--> GET /events/telemetry       (SSE)
-        +--> POST /command
+        +--> GET /telemetry              WebSocket
+        +--> GET /events/telemetry       SSE
+        +--> POST /command               serial TX
         |
         v
 rocket-telemetry-dashboard
-  - consumes backend WebSocket telemetry
-  - renders GNSS, barometric altitude, velocity, attitude, battery, and packet data
+  - live mode: consumes backend telemetry
+  - simulated mode: generates frontend-only telemetry
 ```
-
-## Prerequisites
-
-- Go `1.21+`
-- Node.js `20+` recommended
-- `npm`
-- A serial device path if you want to run the communication module against real hardware
 
 ## Quick Start
 
-### 1. Run the communication module
+### Simulated Dashboard
+
+Use this when you want to inspect the UI without USB hardware or the backend.
+
+```bash
+cd rocket-telemetry-dashboard
+npm install
+npm run dev:simulated
+```
+
+Open `http://localhost:3000`.
+
+### Live Stack
+
+Terminal 1:
 
 ```bash
 cd communication-module-safe
@@ -63,28 +62,7 @@ go run ./cmd/communication-module-safe \
   -listen :8080
 ```
 
-Useful flags:
-
-- `-serial-port`: required serial device path
-- `-serial-baud`: defaults to `115200`
-- `-listen`: HTTP listen address, defaults to `:8080`
-- `-allowed-origins`: allowed browser origins for CORS/WebSocket access
-- `-telemetry-stale-after`: how long telemetry can go quiet before being marked stale
-- `-raw-log-dir`: optional directory for raw RX/TX serial logs
-
-Environment variables are also supported through the `KMC_*` prefix, including:
-
-- `KMC_LISTEN_ADDR`
-- `KMC_SERIAL_PORT`
-- `KMC_SERIAL_BAUD`
-- `KMC_ALLOWED_ORIGINS`
-- `KMC_TELEMETRY_STALE_AFTER`
-- `KMC_SERIAL_READ_TIMEOUT`
-- `KMC_MAX_FRAME_BYTES`
-- `KMC_RAW_LOG_DIR`
-- `KMC_WRITE_TIMEOUT`
-
-### 2. Run the dashboard
+Terminal 2:
 
 ```bash
 cd rocket-telemetry-dashboard
@@ -92,67 +70,102 @@ npm install
 npm run dev
 ```
 
-Then open `http://localhost:3000`.
+Open `http://localhost:3000`.
 
-For UI visualization without backend hardware, run the simulated frontend mode:
+On macOS, the serial path may look like `/dev/tty.usbserial-*` or `/dev/tty.usbmodem*`. On Linux it is commonly `/dev/ttyUSB0` or `/dev/ttyACM0`.
 
-```bash
-npm run dev:simulated
-```
+## Telemetry Packet
 
-By default, the dashboard reads `http://localhost:8080/telemetry/latest` and `ws://localhost:8080/telemetry`. Override those with `NEXT_PUBLIC_TELEMETRY_API_URL` and `NEXT_PUBLIC_TELEMETRY_WS_URL` when needed.
+The backend expects one newline-terminated fixed-width ASCII packet:
+
+- 16 integer fields
+- 6 ASCII characters per field
+- `96` bytes after trimming `\n`
+- `97` bytes on the wire including `\n`
+- fields are space-padded, right-justified integers
+
+Field order:
+
+| # | Raw field | Backend JSON | Conversion |
+|---|---|---|---|
+| 1 | mission time `HMMSS` | `mission_time_hmmss`, `mission_time_seconds` | parsed to seconds |
+| 2 | packet number | `packet_number` | raw integer |
+| 3 | FSM state | `fsm_state` | raw integer |
+| 4 | battery percent | `battery_percent` | raw integer |
+| 5 | ADXL Y | `adxl_y` | raw integer, unit not confirmed |
+| 6 | IIM Y | `iim_y` | raw integer, unit not confirmed |
+| 7 | roll x10 | `roll_degrees`, `raw_roll_tenths` | divided by 10 |
+| 8 | pitch x10 | `pitch_degrees`, `raw_pitch_tenths` | divided by 10 |
+| 9 | velocity cm/s | `velocity_cm_s`, `velocity_m_s` | divided by 100 |
+| 10 | barometric altitude cm | `baro_altitude_cm`, `baro_altitude_m` | divided by 100 |
+| 11 | GNSS latitude `DDMMSS` | `gnss_latitude` | north, converted to decimal degrees |
+| 12 | GNSS longitude `DDMMSS` | `gnss_longitude` | west, converted to negative decimal degrees |
+| 13 | GNSS altitude m | `gnss_altitude_m` | raw integer |
+| 14 | satellites | `satellites` | raw integer |
+| 15 | pressure hPa | `pressure_hpa`, `pressure_kpa` | divided by 10 for kPa |
+| 16 | temperature | `temperature_celsius` | interpreted as Celsius |
+
+The payload does not currently include yaw. The dashboard keeps yaw at `0` until firmware exposes an explicit yaw/heading field or confirms that another field represents it.
 
 ## Backend API
 
-The communication module exposes these endpoints:
+- `GET /healthz`: health, telemetry freshness, last raw frame, last parser/transport errors, subscriber count.
+- `GET /telemetry/latest`: latest valid parsed telemetry snapshot.
+- `GET /telemetry`: WebSocket stream of telemetry snapshots.
+- `GET /events/telemetry`: SSE stream of telemetry snapshots.
+- `POST /command`: send a typed or raw command back to the serial device.
 
-- `GET /healthz`: service health and telemetry freshness
-- `GET /telemetry/latest`: latest valid parsed telemetry snapshot
-- `GET /telemetry`: live WebSocket telemetry stream
-- `GET /events/telemetry`: live SSE telemetry stream
-- `GET /status/latest`, `GET /system_status`, and `GET /events/system_status`: compatibility aliases
-- `POST /command`: send a typed or raw command to the serial link
+Compatibility aliases:
 
-Telemetry packets are newline-terminated fixed-width ASCII frames: 16 integer fields, 6 characters each, plus `\n` for 97 bytes on the wire. Field order is mission time `HMMSS`, packet number, FSM state, battery percent, ADXL Y, IIM Y, roll x10, pitch x10, velocity cm/s, barometric altitude cm, GNSS latitude `DDMMSS`, GNSS longitude `DDMMSS`, GNSS altitude m, satellites, pressure hPa, and temperature. Latitude is assumed north; longitude is assumed west.
+- `GET /status/latest`
+- `GET /system_status`
+- `GET /events/system_status`
 
-Example raw command payload:
+## Configuration
 
-```json
-{
-  "command_type": "RAW_COMMAND",
-  "string_value": "SSSTBY|"
-}
-```
+Backend configuration is available as flags or `KMC_*` environment variables:
 
-Example valve command payload:
+| Flag | Env var | Default |
+|---|---|---|
+| `-listen` | `KMC_LISTEN_ADDR` | `:8080` |
+| `-serial-port` | `KMC_SERIAL_PORT` | required |
+| `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` |
+| `-allowed-origins` | `KMC_ALLOWED_ORIGINS` | local Next.js and Vite origins |
+| `-telemetry-stale-after` | `KMC_TELEMETRY_STALE_AFTER` | `4s` |
+| `-serial-read-timeout` | `KMC_SERIAL_READ_TIMEOUT` | `1s` |
+| `-max-frame-bytes` | `KMC_MAX_FRAME_BYTES` | `256` |
+| `-raw-log-dir` | `KMC_RAW_LOG_DIR` | empty |
+| `-write-timeout` | `KMC_WRITE_TIMEOUT` | `5s` |
 
-```json
-{
-  "command_type": "VALVE_COMMAND",
-  "valve": "ENGINE_VALVE",
-  "uint_value": 1
-}
-```
+Frontend configuration:
 
-## Development Notes
-
-- The repository is organized as two independent projects rather than a single monorepo with shared scripts.
-- Frontend dependencies live under `rocket-telemetry-dashboard/package.json`.
-- Backend dependencies live under `communication-module-safe/go.mod`.
-- The backend's default allowed browser origins include local Next.js (`3000`) and Vite (`5173`) development ports.
+| Env var | Default | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_TELEMETRY_API_URL` | `http://localhost:8080` | HTTP backend base URL |
+| `NEXT_PUBLIC_TELEMETRY_WS_URL` | derived from API URL | WebSocket telemetry URL |
+| `NEXT_PUBLIC_TELEMETRY_MODE` | `live` | set to `simulated` for generated telemetry |
 
 ## Verification
 
-Useful local checks:
+Backend:
 
 ```bash
 cd communication-module-safe
 go test ./...
 ```
 
+Frontend:
+
 ```bash
 cd rocket-telemetry-dashboard
-npm run lint
+npm run build
+```
+
+For type-only frontend validation:
+
+```bash
+cd rocket-telemetry-dashboard
+./node_modules/.bin/tsc --noEmit --incremental false
 ```
 
 ## Module Docs

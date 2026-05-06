@@ -1,34 +1,20 @@
 # communication-module-safe
 
-A safer replacement for the original communication backend.
+`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device, parses the current fixed-width flight packet, stores the latest valid telemetry frame, streams updates to clients, and writes commands back to the serial link.
 
-What it does:
-- reads raw telemetry from a USB serial link
-- parses the fixed-width flight telemetry packet into structured JSON
-- broadcasts live status updates over WebSocket and SSE
-- accepts typed or raw commands over HTTP and writes them to the serial link
-- exposes health and latest-status endpoints for dashboards and ops tooling
+## Responsibilities
 
-Why this version is safer:
-- thread-safe subscriber hub
-- strict JSON decoding with validation
-- parse failures do not overwrite the last good status
-- serial write failures are returned to the caller
-- telemetry staleness is tracked explicitly
-- raw logging is optional and never prevents startup
-- graceful shutdown and clearer health reporting
+- Open and read a configured serial device.
+- Split telemetry by newline.
+- Parse 16 fixed-width ASCII integer fields.
+- Reject malformed packets without overwriting the last good telemetry.
+- Broadcast live telemetry over WebSocket and SSE.
+- Expose health/latest endpoints for dashboards and operations tools.
+- Accept typed or raw command requests and write them to serial.
+- Track telemetry freshness and transport/parser errors.
+- Optionally log raw RX/TX serial traffic.
 
-Endpoints:
-- `GET /healthz`
-- `GET /status/latest`
-- `GET /telemetry/latest`
-- `GET /telemetry` WebSocket stream
-- `GET /events/telemetry` SSE stream
-- `GET /system_status` WebSocket stream alias
-- `GET /events/system_status` SSE stream alias
-- `POST /command`
-
-Run:
+## Run
 
 ```bash
 go run ./cmd/communication-module-safe \
@@ -36,15 +22,105 @@ go run ./cmd/communication-module-safe \
   -listen :8080
 ```
 
-Useful flags:
-- `-serial-port`: required serial device path
-- `-serial-baud`: defaults to `115200`
-- `-allowed-origins`: comma-separated CORS/WebSocket origins
-- `-telemetry-stale-after`: defaults to `4s`
-- `-serial-read-timeout`: defaults to `1s`
-- `-raw-log-dir`: optional directory for raw RX/TX logs
+Common serial paths:
 
-Command payload examples:
+- Linux: `/dev/ttyUSB0`, `/dev/ttyACM0`
+- macOS: `/dev/tty.usbserial-*`, `/dev/tty.usbmodem*`
+
+## Configuration
+
+Flags and environment variables are equivalent.
+
+| Flag | Env var | Default | Description |
+|---|---|---|---|
+| `-listen` | `KMC_LISTEN_ADDR` | `:8080` | HTTP listen address |
+| `-serial-port` | `KMC_SERIAL_PORT` | required | USB serial device path |
+| `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` | serial baud rate |
+| `-allowed-origins` | `KMC_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173` | allowed CORS/WebSocket origins |
+| `-telemetry-stale-after` | `KMC_TELEMETRY_STALE_AFTER` | `4s` | age after which telemetry is marked stale |
+| `-serial-read-timeout` | `KMC_SERIAL_READ_TIMEOUT` | `1s` | serial read timeout |
+| `-max-frame-bytes` | `KMC_MAX_FRAME_BYTES` | `256` | oversized-frame drop threshold |
+| `-raw-log-dir` | `KMC_RAW_LOG_DIR` | empty | optional raw RX/TX log directory |
+| `-write-timeout` | `KMC_WRITE_TIMEOUT` | `5s` | HTTP/WebSocket write timeout |
+
+## Telemetry Protocol
+
+The RX packet is a newline-terminated fixed-width ASCII frame:
+
+- 16 integer fields
+- 6 characters per field
+- 96 bytes after trimming `\r\n`
+- 97 bytes on the wire when terminated with `\n`
+- fields are space-padded, right-justified integers, matching `snprintf("%6d", value)`
+
+Field order and parsed JSON:
+
+| # | Raw field | JSON output | Conversion |
+|---|---|---|---|
+| 1 | mission time `HMMSS` | `mission_time_hmmss`, `mission_time_seconds` | parsed to seconds |
+| 2 | packet number | `packet_number` | raw integer |
+| 3 | FSM state | `fsm_state` | raw integer |
+| 4 | battery percent | `battery_percent` | raw integer |
+| 5 | ADXL Y | `adxl_y` | raw integer, unit not confirmed |
+| 6 | IIM Y | `iim_y` | raw integer, unit not confirmed |
+| 7 | roll x10 | `roll_degrees`, `raw_roll_tenths` | divided by 10 |
+| 8 | pitch x10 | `pitch_degrees`, `raw_pitch_tenths` | divided by 10 |
+| 9 | velocity cm/s | `velocity_cm_s`, `velocity_m_s` | divided by 100 |
+| 10 | barometric altitude cm | `baro_altitude_cm`, `baro_altitude_m` | divided by 100 |
+| 11 | GNSS latitude `DDMMSS` | `gnss_latitude` | north, decimal degrees |
+| 12 | GNSS longitude `DDMMSS` | `gnss_longitude` | west, negative decimal degrees |
+| 13 | GNSS altitude m | `gnss_altitude_m` | raw integer |
+| 14 | satellites | `satellites` | raw integer |
+| 15 | pressure hPa | `pressure_hpa`, `pressure_kpa` | divided by 10 for kPa |
+| 16 | temperature | `temperature_celsius` | interpreted as Celsius |
+
+Example parsed response shape:
+
+```json
+{
+  "received_at": "2026-05-06T12:00:00Z",
+  "connection_status": "OK",
+  "mission_time_hmmss": 12345,
+  "mission_time_seconds": 5025,
+  "packet_number": 7,
+  "fsm_state": 3,
+  "battery_percent": 88,
+  "adxl_y": -12,
+  "iim_y": 34,
+  "roll_degrees": -12.3,
+  "pitch_degrees": 45.6,
+  "velocity_cm_s": 1234,
+  "velocity_m_s": 12.34,
+  "baro_altitude_cm": 98765,
+  "baro_altitude_m": 987.65,
+  "gnss_latitude": 28.7561111111,
+  "gnss_longitude": -80.3958333333,
+  "gnss_altitude_m": 123,
+  "satellites": 9,
+  "pressure_hpa": 1013,
+  "pressure_kpa": 101.3,
+  "temperature_celsius": 24,
+  "raw_roll_tenths": -123,
+  "raw_pitch_tenths": 456
+}
+```
+
+## HTTP API
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/healthz` | health, freshness, last frame/error, subscriber count |
+| `GET` | `/telemetry/latest` | latest valid telemetry snapshot |
+| `GET` | `/status/latest` | compatibility alias for latest telemetry |
+| `GET` | `/telemetry` | WebSocket telemetry stream |
+| `GET` | `/system_status` | compatibility WebSocket alias |
+| `GET` | `/events/telemetry` | SSE telemetry stream |
+| `GET` | `/events/system_status` | compatibility SSE alias |
+| `POST` | `/command` | write a command payload to serial |
+
+## Commands
+
+Raw command:
 
 ```json
 {
@@ -52,6 +128,8 @@ Command payload examples:
   "string_value": "SSSTBY|"
 }
 ```
+
+Valve command:
 
 ```json
 {
@@ -61,9 +139,26 @@ Command payload examples:
 }
 ```
 
-Notes:
-- This module keeps the same core responsibilities as the old backend, but its implementation is intentionally stricter and more fault-tolerant.
-- Telemetry RX expects one newline-terminated packet with 16 fixed-width integer fields, each 6 ASCII characters wide.
-- The parsed packet length is 96 bytes after removing `\n`; on the wire it is 97 bytes including the newline.
-- Field order is `mission_time_hmmss`, `packet_number`, `fsm_state`, `battery_percent`, `adxl_y`, `iim_y`, `roll_x10`, `pitch_x10`, `velocity_cm_s`, `baro_altitude_cm`, `gnss_lat_ddmmss`, `gnss_lon_ddmmss`, `gnss_altitude_m`, `satellites`, `pressure_hpa`, `temperature_celsius`.
-- GNSS latitude is interpreted as north and longitude as west.
+Supported command types are defined in `internal/model/model.go`.
+
+## Health And Staleness
+
+- Parser errors are recorded in health output and do not replace the latest good telemetry.
+- If no valid telemetry arrives within `-telemetry-stale-after`, the latest published telemetry is marked with a `connection_status` like `STALE: last telemetry 4.0s ago`.
+- Transport errors are also recorded in health output.
+
+## Raw Logs
+
+Pass `-raw-log-dir ./serial-logs` to write raw RX/TX lines to timestamped log files. Logging failures do not prevent startup.
+
+## Verification
+
+```bash
+go test ./...
+```
+
+If your Go cache is outside the writable workspace in a sandboxed environment, use:
+
+```bash
+GOCACHE=/private/tmp/go-build-cache go test ./...
+```
