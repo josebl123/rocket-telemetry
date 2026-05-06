@@ -45,6 +45,14 @@ The dashboard defaults to:
 - HTTP: `http://localhost:8080/telemetry/latest`
 - WebSocket: `ws://localhost:8080/telemetry`
 
+Serial device examples for the backend:
+
+- macOS: prefer `/dev/cu.usbserial-*` or `/dev/cu.usbmodem*`; `/dev/tty.usbserial-*` or `/dev/tty.usbmodem*` may also exist
+- Linux: `/dev/ttyUSB0` or `/dev/ttyACM0`
+- Windows: `COM3`, `COM4`, or `"\\.\COM10"` for ports above `COM9`
+
+If the dashboard is not running on the same machine as the backend, allow inbound TCP `8080` on the backend machine and set `NEXT_PUBLIC_TELEMETRY_API_URL` to that machine's address. If another computer needs to open the dashboard dev server, allow inbound TCP `3000` on the frontend machine.
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -59,8 +67,20 @@ Examples:
 NEXT_PUBLIC_TELEMETRY_MODE=simulated npm run dev
 ```
 
+Windows PowerShell:
+
+```powershell
+$env:NEXT_PUBLIC_TELEMETRY_MODE="simulated"; npm run dev
+```
+
 ```bash
 NEXT_PUBLIC_TELEMETRY_API_URL=http://192.168.1.50:8080 npm run dev
+```
+
+Windows PowerShell:
+
+```powershell
+$env:NEXT_PUBLIC_TELEMETRY_API_URL="http://192.168.1.50:8080"; npm run dev
 ```
 
 ## Scripts

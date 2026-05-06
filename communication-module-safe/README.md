@@ -22,10 +22,84 @@ go run ./cmd/communication-module-safe \
   -listen :8080
 ```
 
-Common serial paths:
+## Ports By Operating System
 
-- Linux: `/dev/ttyUSB0`, `/dev/ttyACM0`
-- macOS: `/dev/tty.usbserial-*`, `/dev/tty.usbmodem*`
+The `-serial-port` flag is the USB serial device path. The `-listen` flag is the backend HTTP port, which defaults to `:8080`.
+
+### macOS
+
+Find the serial device:
+
+```bash
+ls /dev/cu.usb*
+ls /dev/cu.usbmodem*
+ls /dev/tty.usb*
+ls /dev/tty.usbmodem*
+```
+
+For apps that initiate a serial connection, macOS commonly works best with `/dev/cu.*`. The matching `/dev/tty.*` device may also exist, but `/dev/cu.*` is usually the first one to try.
+
+Run:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/cu.usbserial-0001 \
+  -listen :8080
+```
+
+If no USB serial device is connected, `zsh` may print `no matches found` for those patterns. That is expected.
+
+If opening the port fails, make sure no serial monitor, Arduino IDE, VS Code serial extension, or previous backend process has the device open.
+
+### Linux
+
+Find the serial device:
+
+```bash
+ls /dev/ttyUSB*
+ls /dev/ttyACM*
+```
+
+Run:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
+
+If opening the port fails with permission denied, add your user to the serial group and log out/in:
+
+```bash
+sudo usermod -aG dialout "$USER"
+```
+
+Some distributions use `uucp` or `lock` instead of `dialout`.
+
+### Windows
+
+Find the COM port in Device Manager under **Ports (COM & LPT)**. Common values are `COM3`, `COM4`, etc.
+
+PowerShell:
+
+```powershell
+go run ./cmd/communication-module-safe -serial-port COM3 -listen :8080
+```
+
+For ports above `COM9`, use the extended device path:
+
+```powershell
+go run ./cmd/communication-module-safe -serial-port "\\.\COM10" -listen :8080
+```
+
+Close any other serial monitor before starting the backend.
+
+### HTTP/Firewall
+
+- Local dashboard and backend: no firewall changes are normally needed for `localhost:8080`.
+- Remote dashboard: allow inbound TCP `8080` on the backend machine.
+- Remote browser opening the frontend dev server: allow inbound TCP `3000` on the frontend machine.
+- For remote dashboard origins, pass `-allowed-origins http://<dashboard-ip>:3000`.
 
 ## Configuration
 

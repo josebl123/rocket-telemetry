@@ -72,7 +72,92 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-On macOS, the serial path may look like `/dev/tty.usbserial-*` or `/dev/tty.usbmodem*`. On Linux it is commonly `/dev/ttyUSB0` or `/dev/ttyACM0`.
+## Ports By Operating System
+
+The backend needs two kinds of ports:
+
+- USB serial device: passed with `-serial-port`.
+- HTTP server port: defaults to `:8080`, used by the dashboard.
+
+The frontend uses HTTP port `3000` by default.
+
+### macOS
+
+Find the USB serial device:
+
+```bash
+ls /dev/cu.usb*
+ls /dev/cu.usbmodem*
+ls /dev/tty.usb*
+ls /dev/tty.usbmodem*
+```
+
+For apps that initiate a serial connection, macOS commonly works best with `/dev/cu.*`. The matching `/dev/tty.*` device may also exist, but `/dev/cu.*` is usually the first one to try.
+
+Run the backend with the matching device:
+
+```bash
+cd communication-module-safe
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/cu.usbserial-0001 \
+  -listen :8080
+```
+
+If no USB serial device is connected, `zsh` may print `no matches found` for those patterns. That is expected.
+
+If another app has the device open, close serial monitors, Arduino IDE, VS Code serial tools, or terminal sessions using that device.
+
+### Linux
+
+Find the USB serial device:
+
+```bash
+ls /dev/ttyUSB*
+ls /dev/ttyACM*
+```
+
+Run the backend:
+
+```bash
+cd communication-module-safe
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
+
+If you get a permission error, add your user to the serial group and log out/in:
+
+```bash
+sudo usermod -aG dialout "$USER"
+```
+
+Some distros use `uucp` or `lock` instead of `dialout`.
+
+### Windows
+
+Find the COM port in Device Manager under **Ports (COM & LPT)**. It usually appears as `COM3`, `COM4`, etc.
+
+PowerShell example:
+
+```powershell
+cd communication-module-safe
+go run ./cmd/communication-module-safe -serial-port COM3 -listen :8080
+```
+
+For ports above `COM9`, use the extended Windows device path:
+
+```powershell
+go run ./cmd/communication-module-safe -serial-port "\\.\COM10" -listen :8080
+```
+
+Close any other serial monitor before starting the backend.
+
+### HTTP/Firewall Notes
+
+- If the dashboard runs on the same machine as the backend, `localhost:8080` and `localhost:3000` are enough.
+- If another computer needs to open the dashboard, allow inbound TCP traffic to port `3000`.
+- If the dashboard runs on another computer and must reach the backend, allow inbound TCP traffic to port `8080` on the backend machine and set `NEXT_PUBLIC_TELEMETRY_API_URL` accordingly.
+- The backend default CORS/WebSocket origins allow local Next.js and Vite dev URLs. For remote dashboards, pass `-allowed-origins http://<dashboard-ip>:3000`.
 
 ## Telemetry Packet
 
