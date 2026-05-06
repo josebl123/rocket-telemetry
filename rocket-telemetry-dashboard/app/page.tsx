@@ -121,7 +121,7 @@ export default function Dashboard() {
               gnssAltitude={telemetry.gnssAltitude}
               velocity={telemetry.velocity}
               adxlY={telemetry.adxlY}
-              imY={telemetry.imY}
+              iimY={telemetry.iimY}
               fsmState={telemetry.fsmState}
               packetNumber={telemetry.packetNumber}
               pressureHpa={telemetry.pressureHpa}
@@ -158,7 +158,7 @@ export default function Dashboard() {
           <div className="h-full flex flex-col">
             <AttitudeDisplay
               pitch={telemetry.pitch}
-              imY={telemetry.imY}
+              iimY={telemetry.iimY}
               roll={telemetry.roll}
             />
             <div className="flex-1 min-h-0">

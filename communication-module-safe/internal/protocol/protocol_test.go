@@ -15,7 +15,7 @@ func TestParseTelemetryFrame(t *testing.T) {
 		3,      // FSM state
 		88,     // battery percent
 		-12,    // ADXL Y
-		34,     // IM Y
+		34,     // IIM Y
 		-123,   // roll x10
 		456,    // pitch x10
 		1234,   // velocity cm/s
@@ -51,8 +51,8 @@ func TestParseTelemetryFrame(t *testing.T) {
 	if got.ADXLY != -12 {
 		t.Fatalf("ADXLY = %d, want -12", got.ADXLY)
 	}
-	if got.IMY != 34 {
-		t.Fatalf("IMY = %d, want 34", got.IMY)
+	if got.IIMY != 34 {
+		t.Fatalf("IIMY = %d, want 34", got.IIMY)
 	}
 	if !almostEqual(got.RollDegrees, -12.3) {
 		t.Fatalf("RollDegrees = %v, want -12.3", got.RollDegrees)

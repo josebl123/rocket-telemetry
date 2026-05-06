@@ -113,7 +113,7 @@ The communication module exposes these endpoints:
 - `GET /status/latest`, `GET /system_status`, and `GET /events/system_status`: compatibility aliases
 - `POST /command`: send a typed or raw command to the serial link
 
-Telemetry packets are newline-terminated fixed-width ASCII frames: 16 integer fields, 6 characters each, plus `\n` for 97 bytes on the wire. Field order is mission time `HMMSS`, packet number, FSM state, battery percent, ADXL Y, IM Y, roll x10, pitch x10, velocity cm/s, barometric altitude cm, GNSS latitude `DDMMSS`, GNSS longitude `DDMMSS`, GNSS altitude m, satellites, pressure hPa, and temperature. Latitude is assumed north; longitude is assumed west.
+Telemetry packets are newline-terminated fixed-width ASCII frames: 16 integer fields, 6 characters each, plus `\n` for 97 bytes on the wire. Field order is mission time `HMMSS`, packet number, FSM state, battery percent, ADXL Y, IIM Y, roll x10, pitch x10, velocity cm/s, barometric altitude cm, GNSS latitude `DDMMSS`, GNSS longitude `DDMMSS`, GNSS altitude m, satellites, pressure hPa, and temperature. Latitude is assumed north; longitude is assumed west.
 
 Example raw command payload:
 

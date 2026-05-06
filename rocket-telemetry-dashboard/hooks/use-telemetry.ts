@@ -14,7 +14,7 @@ export interface TelemetryData {
   velocity: number
   acceleration: number
   adxlY: number
-  imY: number
+  iimY: number
   pitch: number
   yaw: number
   roll: number
@@ -202,7 +202,7 @@ function generateSimulatedTelemetryPayload(missionTime: number, packetNumber: nu
     fsm_state: getSimulatedFSMState(phase),
     battery_percent: Math.max(35, Math.round(96 - missionTime * 0.12 + noise(0.5))),
     adxl_y: Math.round(accelerationMS2 * 60),
-    im_y: Math.round(Math.sin(missionTime * 0.7) * 180 + noise(12)),
+    iim_y: Math.round(Math.sin(missionTime * 0.7) * 180 + noise(12)),
     roll_degrees: roll,
     pitch_degrees: pitch,
     velocity_m_s: velocity,
@@ -228,7 +228,7 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
   const fsmState = readNumber(payload, 'fsm_state')
   const batteryLevel = readNumber(payload, 'battery_percent')
   const adxlY = readNumber(payload, 'adxl_y')
-  const imY = readNumber(payload, 'im_y')
+  const iimY = readNumber(payload, 'iim_y') ?? readNumber(payload, 'im_y')
   const roll = readNumber(payload, 'roll_degrees')
   const pitch = readNumber(payload, 'pitch_degrees')
   const velocity = readNumber(payload, 'velocity_m_s')
@@ -248,7 +248,7 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     fsmState === null ||
     batteryLevel === null ||
     adxlY === null ||
-    imY === null ||
+    iimY === null ||
     roll === null ||
     pitch === null ||
     velocity === null ||
@@ -283,7 +283,7 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     velocity,
     acceleration: adxlY,
     adxlY,
-    imY,
+    iimY,
     pitch,
     yaw: 0,
     roll,

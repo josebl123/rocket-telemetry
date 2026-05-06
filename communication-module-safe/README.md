@@ -65,5 +65,5 @@ Notes:
 - This module keeps the same core responsibilities as the old backend, but its implementation is intentionally stricter and more fault-tolerant.
 - Telemetry RX expects one newline-terminated packet with 16 fixed-width integer fields, each 6 ASCII characters wide.
 - The parsed packet length is 96 bytes after removing `\n`; on the wire it is 97 bytes including the newline.
-- Field order is `mission_time_hmmss`, `packet_number`, `fsm_state`, `battery_percent`, `adxl_y`, `im_y`, `roll_x10`, `pitch_x10`, `velocity_cm_s`, `baro_altitude_cm`, `gnss_lat_ddmmss`, `gnss_lon_ddmmss`, `gnss_altitude_m`, `satellites`, `pressure_hpa`, `temperature_celsius`.
+- Field order is `mission_time_hmmss`, `packet_number`, `fsm_state`, `battery_percent`, `adxl_y`, `iim_y`, `roll_x10`, `pitch_x10`, `velocity_cm_s`, `baro_altitude_cm`, `gnss_lat_ddmmss`, `gnss_lon_ddmmss`, `gnss_altitude_m`, `satellites`, `pressure_hpa`, `temperature_celsius`.
 - GNSS latitude is interpreted as north and longitude as west.

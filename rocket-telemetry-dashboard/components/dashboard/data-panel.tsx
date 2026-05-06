@@ -45,11 +45,11 @@ function DataItem({ label, value, unit, trend, highlight }: DataItemProps) {
 
 interface AttitudeDisplayProps {
   pitch: number
-  imY: number
+  iimY: number
   roll: number
 }
 
-export function AttitudeDisplay({ pitch, imY, roll }: AttitudeDisplayProps) {
+export function AttitudeDisplay({ pitch, iimY, roll }: AttitudeDisplayProps) {
   return (
     <div className="grid grid-cols-3 gap-2 mb-2">
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
@@ -57,8 +57,8 @@ export function AttitudeDisplay({ pitch, imY, roll }: AttitudeDisplayProps) {
         <div className="text-base font-mono font-bold text-foreground">{pitch.toFixed(1)}°</div>
       </div>
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
-        <div className="text-xs text-muted-foreground">IM Y</div>
-        <div className="text-base font-mono font-bold text-foreground">{imY.toFixed(0)}</div>
+        <div className="text-xs text-muted-foreground">IIM Y</div>
+        <div className="text-base font-mono font-bold text-foreground">{iimY.toFixed(0)}</div>
       </div>
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
         <div className="text-xs text-muted-foreground">Roll</div>
@@ -95,7 +95,7 @@ interface TelemetryGridProps {
   gnssAltitude: number
   velocity: number
   adxlY: number
-  imY: number
+  iimY: number
   fsmState: number
   packetNumber: number
   pressureHpa: number
@@ -108,7 +108,7 @@ function TelemetryGridComponent({
   gnssAltitude,
   velocity,
   adxlY,
-  imY,
+  iimY,
   fsmState,
   packetNumber,
   pressureHpa,
@@ -145,8 +145,8 @@ function TelemetryGridComponent({
         value={adxlY.toFixed(0)}
       />
       <DataItem
-        label="IM Y"
-        value={imY.toFixed(0)}
+        label="IIM Y"
+        value={iimY.toFixed(0)}
       />
       <DataItem
         label="Mach"

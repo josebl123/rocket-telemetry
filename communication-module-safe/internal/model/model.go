@@ -36,7 +36,7 @@ type Telemetry struct {
 	FSMState           int       `json:"fsm_state"`
 	BatteryPercent     int       `json:"battery_percent"`
 	ADXLY              int       `json:"adxl_y"`
-	IMY                int       `json:"im_y"`
+	IIMY               int       `json:"iim_y"`
 	RollDegrees        float64   `json:"roll_degrees"`
 	PitchDegrees       float64   `json:"pitch_degrees"`
 	VelocityCMS        int       `json:"velocity_cm_s"`
