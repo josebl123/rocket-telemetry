@@ -132,6 +132,18 @@ Known telemetry gaps:
 
 Simulated mode generates realistic-enough packet-shaped data for layout and interaction work. It exercises the same normalization and dashboard components as live mode, but it does not validate backend serial parsing.
 
+## Command Console
+
+The dashboard has a `Commands` button in the mission controls row. It posts to `${NEXT_PUBLIC_TELEMETRY_API_URL}/command` and supports:
+
+- valve open/close commands
+- launch-control state switch commands
+- external-vent default enable/disable commands
+- empty commands
+- raw command strings
+
+In simulated telemetry mode, command TX is simulated locally. The UI shows a successful simulated send and does not contact the backend.
+
 ## Development Notes
 
 - The app uses Next.js, React, Tailwind CSS, Leaflet, Recharts, and React Three Fiber.

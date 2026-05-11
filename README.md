@@ -35,6 +35,7 @@ communication-module-safe
 rocket-telemetry-dashboard
   - live mode: consumes backend telemetry
   - simulated mode: generates frontend-only telemetry
+  - command console: sends backend command requests
 ```
 
 ## Quick Start
@@ -229,6 +230,18 @@ Frontend configuration:
 | `NEXT_PUBLIC_TELEMETRY_API_URL` | `http://localhost:8080` | HTTP backend base URL |
 | `NEXT_PUBLIC_TELEMETRY_WS_URL` | derived from API URL | WebSocket telemetry URL |
 | `NEXT_PUBLIC_TELEMETRY_MODE` | `live` | set to `simulated` for generated telemetry |
+
+## Frontend Command Console
+
+The dashboard includes a `Commands` button in the mission controls row. It sends `POST /command` requests to `NEXT_PUBLIC_TELEMETRY_API_URL` and supports:
+
+- valve open/close commands
+- launch-control state switch commands
+- external-vent default enable/disable commands
+- empty commands
+- raw command strings
+
+In simulated telemetry mode, command TX is also simulated locally. The UI shows a successful simulated send and does not contact the backend.
 
 ## Verification
 

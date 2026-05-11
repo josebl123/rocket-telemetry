@@ -138,7 +138,7 @@ function FlightMapComponent({ currentPosition, flightPath, launchPosition, latit
   }, [currentPosition, flightPath])
 
   return (
-    <div className="relative w-full h-full">
+    <div className="relative w-full h-full z-0">
       <div 
         ref={mapContainerRef} 
         className="w-full h-full rounded-lg overflow-hidden"

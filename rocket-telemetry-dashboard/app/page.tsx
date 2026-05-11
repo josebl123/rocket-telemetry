@@ -5,6 +5,7 @@ import { useTelemetry } from '@/hooks/use-telemetry'
 import { StatusBar } from '@/components/dashboard/status-bar'
 import { SpeedDial, TempGauge, PressureGauge } from '@/components/dashboard/speed-dial'
 import { FlightChart } from '@/components/dashboard/flight-chart'
+import { CommandDialog } from '@/components/dashboard/command-dialog'
 import { 
   DataPanel, 
   AttitudeDisplay, 
@@ -150,6 +151,7 @@ export default function Dashboard() {
               <RotateCcw className="w-4 h-4 mr-2" />
               Reset Trace
             </Button>
+            <CommandDialog className="flex-1 hover:text-white/80" />
           </div>
         </div>
 
