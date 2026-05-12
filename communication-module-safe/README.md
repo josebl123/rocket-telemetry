@@ -1,6 +1,6 @@
 # communication-module-safe
 
-`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device, parses the current fixed-width flight packet, stores the latest valid telemetry frame, streams updates to clients, and writes commands back to the serial link.
+`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device, parses the current fixed-width flight packet, stores the latest valid telemetry frame, streams updates to clients, and can write commands back to the serial link when explicitly enabled.
 
 ## Responsibilities
 
@@ -11,7 +11,7 @@
 - Optionally forward rocket GPS position to another USB serial tracker port.
 - Broadcast live telemetry over WebSocket and SSE.
 - Expose health/latest endpoints for dashboards and operations tools.
-- Accept typed or raw command requests and write them to serial.
+- Accept typed or raw command requests and write them to serial only when command TX is enabled.
 - Track telemetry freshness and transport/parser errors.
 - Optionally log raw RX/TX serial traffic.
 
@@ -20,6 +20,15 @@
 ```bash
 go run ./cmd/communication-module-safe \
   -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
+
+Run with command TX enabled:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -commands-enabled \
   -listen :8080
 ```
 
@@ -123,6 +132,7 @@ Flags and environment variables are equivalent.
 | `-listen` | `KMC_LISTEN_ADDR` | `:8080` | HTTP listen address |
 | `-serial-port` | `KMC_SERIAL_PORT` | required | USB serial device path |
 | `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` | serial baud rate |
+| `-commands-enabled` | `KMC_COMMANDS_ENABLED` | `false` | enable `POST /command` writes to the serial device |
 | `-tracker-serial-port` | `KMC_TRACKER_SERIAL_PORT` | empty | optional tracker USB serial device path |
 | `-tracker-serial-baud` | `KMC_TRACKER_SERIAL_BAUD` | `115200` | tracker serial baud rate |
 | `-tracker-antenna-x` | `KMC_TRACKER_ANTENNA_X` | `0` | antenna/computer X value sent as `xa` |
@@ -222,16 +232,18 @@ This means `x=latitude`, `y=longitude`, and `z=altitude_m` for now. If the track
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/healthz` | health, freshness, last frame/error, subscriber count |
+| `GET` | `/healthz` | health, command capability, freshness, last frame/error, subscriber count |
 | `GET` | `/telemetry/latest` | latest valid telemetry snapshot |
 | `GET` | `/status/latest` | compatibility alias for latest telemetry |
 | `GET` | `/telemetry` | WebSocket telemetry stream |
 | `GET` | `/system_status` | compatibility WebSocket alias |
 | `GET` | `/events/telemetry` | SSE telemetry stream |
 | `GET` | `/events/system_status` | compatibility SSE alias |
-| `POST` | `/command` | write a command payload to serial |
+| `POST` | `/command` | write a command payload to serial when `-commands-enabled` is set |
 
 ## Commands
+
+Command TX is disabled by default. Start the backend with `-commands-enabled` or set `KMC_COMMANDS_ENABLED=true` before using `POST /command`; otherwise the endpoint returns `403` and does not write to serial.
 
 Raw command:
 
@@ -256,6 +268,7 @@ Supported command types are defined in `internal/model/model.go`.
 
 ## Health And Staleness
 
+- Health output includes `commands_enabled`, which the dashboard uses to decide whether to show the command console.
 - Parser errors are recorded in health output and do not replace the latest good telemetry.
 - If no valid telemetry arrives within `-telemetry-stale-after`, the latest published telemetry is marked with a `connection_status` like `STALE: last telemetry 4.0s ago`.
 - Transport errors are also recorded in health output.

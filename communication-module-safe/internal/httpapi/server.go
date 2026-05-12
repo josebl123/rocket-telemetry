@@ -83,7 +83,9 @@ func (server *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	writeJSON(w, http.StatusOK, server.store.Health(time.Now().UTC(), server.cfg.TelemetryStaleAfter, server.hub.Count()))
+	report := server.store.Health(time.Now().UTC(), server.cfg.TelemetryStaleAfter, server.hub.Count())
+	report.CommandsEnabled = server.cfg.CommandsEnabled
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (server *Server) handleLatestStatus(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +106,12 @@ func (server *Server) handleLatestStatus(w http.ResponseWriter, r *http.Request)
 func (server *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !server.cfg.CommandsEnabled {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "commands are disabled",
+		})
 		return
 	}
 

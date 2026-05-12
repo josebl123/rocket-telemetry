@@ -34,6 +34,7 @@ export default function Dashboard() {
     isConnected,
     missionTime,
     isRunning,
+    commandsEnabled,
     resetMission,
     togglePause,
     launchPosition,
@@ -151,7 +152,7 @@ export default function Dashboard() {
               <RotateCcw className="w-4 h-4 mr-2" />
               Reset Trace
             </Button>
-            <CommandDialog className="flex-1 hover:text-white/80" />
+            {commandsEnabled && <CommandDialog className="flex-1 hover:text-white/80" />}
           </div>
         </div>
 

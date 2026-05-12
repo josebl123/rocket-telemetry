@@ -13,6 +13,7 @@ type Config struct {
 	ListenAddr          string
 	SerialPort          string
 	SerialBaud          int
+	CommandsEnabled     bool
 	TrackerSerialPort   string
 	TrackerSerialBaud   int
 	TrackerAntennaX     float64
@@ -32,6 +33,7 @@ func Parse() (Config, error) {
 	flag.StringVar(&cfg.ListenAddr, "listen", envString("KMC_LISTEN_ADDR", ":8080"), "HTTP listen address")
 	flag.StringVar(&cfg.SerialPort, "serial-port", envString("KMC_SERIAL_PORT", ""), "Serial device path")
 	flag.IntVar(&cfg.SerialBaud, "serial-baud", envInt("KMC_SERIAL_BAUD", 115200), "Serial baud rate")
+	flag.BoolVar(&cfg.CommandsEnabled, "commands-enabled", envBool("KMC_COMMANDS_ENABLED", false), "Enable command writes to the serial device")
 	flag.StringVar(&cfg.TrackerSerialPort, "tracker-serial-port", envString("KMC_TRACKER_SERIAL_PORT", ""), "Optional tracker serial device path for forwarded GPS packets")
 	flag.IntVar(&cfg.TrackerSerialBaud, "tracker-serial-baud", envInt("KMC_TRACKER_SERIAL_BAUD", 115200), "Tracker serial baud rate")
 	flag.Float64Var(&cfg.TrackerAntennaX, "tracker-antenna-x", envFloat("KMC_TRACKER_ANTENNA_X", 0), "Tracker antenna/computer X position")
@@ -109,6 +111,18 @@ func envFloat(key string, fallback float64) float64 {
 		return fallback
 	}
 	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envBool(key string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
 	if err != nil {
 		return fallback
 	}

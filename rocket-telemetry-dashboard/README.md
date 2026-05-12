@@ -60,6 +60,7 @@ If the dashboard is not running on the same machine as the backend, allow inboun
 | `NEXT_PUBLIC_TELEMETRY_MODE` | `live` | set to `simulated`, `simulation`, or `mock` for generated telemetry |
 | `NEXT_PUBLIC_TELEMETRY_API_URL` | `http://localhost:8080` | backend HTTP base URL |
 | `NEXT_PUBLIC_TELEMETRY_WS_URL` | derived from API URL | explicit WebSocket telemetry URL |
+| `NEXT_PUBLIC_COMMANDS_ENABLED` | `false` | show the command console in simulated mode only |
 
 Examples:
 
@@ -134,7 +135,18 @@ Simulated mode generates realistic-enough packet-shaped data for layout and inte
 
 ## Command Console
 
-The dashboard has a `Commands` button in the mission controls row. It posts to `${NEXT_PUBLIC_TELEMETRY_API_URL}/command` and supports:
+The command console is hidden by default.
+
+In live mode, the dashboard polls `${NEXT_PUBLIC_TELEMETRY_API_URL}/healthz` and only shows the `Commands` button when the backend reports `commands_enabled: true`. Enable it in the backend with:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -commands-enabled \
+  -listen :8080
+```
+
+When enabled, the console posts to `${NEXT_PUBLIC_TELEMETRY_API_URL}/command` and supports:
 
 - valve open/close commands
 - launch-control state switch commands
@@ -142,7 +154,7 @@ The dashboard has a `Commands` button in the mission controls row. It posts to `
 - empty commands
 - raw command strings
 
-In simulated telemetry mode, command TX is simulated locally. The UI shows a successful simulated send and does not contact the backend.
+In simulated telemetry mode, command TX is hidden unless `NEXT_PUBLIC_COMMANDS_ENABLED=true` is set. Simulated sends are handled locally and do not contact the backend.
 
 ## Development Notes
 

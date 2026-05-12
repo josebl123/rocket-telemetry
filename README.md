@@ -30,14 +30,14 @@ communication-module-safe
         +--> GET /telemetry/latest
         +--> GET /telemetry              WebSocket
         +--> GET /events/telemetry       SSE
-        +--> POST /command               serial TX
+        +--> POST /command               optional serial TX, disabled by default
         +--> tracker serial TX           optional P,xa,ya,za,xr,yr,zr
         |
         v
 rocket-telemetry-dashboard
   - live mode: consumes backend telemetry
   - simulated mode: generates frontend-only telemetry
-  - command console: sends backend command requests
+  - command console: shown only when command TX is enabled
 ```
 
 ## Quick Start
@@ -62,6 +62,15 @@ Terminal 1:
 cd communication-module-safe
 go run ./cmd/communication-module-safe \
   -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
+
+Enable command TX only when you intentionally want the dashboard/backend to write commands back to the flight serial device:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -commands-enabled \
   -listen :8080
 ```
 
@@ -224,11 +233,11 @@ That means `x=latitude`, `y=longitude`, and `z=altitude_m` until a different tra
 
 ## Backend API
 
-- `GET /healthz`: health, telemetry freshness, last raw frame, last parser/transport errors, subscriber count.
+- `GET /healthz`: health, command capability, telemetry freshness, last raw frame, last parser/transport errors, subscriber count.
 - `GET /telemetry/latest`: latest valid parsed telemetry snapshot.
 - `GET /telemetry`: WebSocket stream of telemetry snapshots.
 - `GET /events/telemetry`: SSE stream of telemetry snapshots.
-- `POST /command`: send a typed or raw command back to the serial device.
+- `POST /command`: send a typed or raw command back to the serial device when `-commands-enabled` is set; otherwise returns `403`.
 
 Compatibility aliases:
 
@@ -245,6 +254,7 @@ Backend configuration is available as flags or `KMC_*` environment variables:
 | `-listen` | `KMC_LISTEN_ADDR` | `:8080` |
 | `-serial-port` | `KMC_SERIAL_PORT` | required |
 | `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` |
+| `-commands-enabled` | `KMC_COMMANDS_ENABLED` | `false` |
 | `-tracker-serial-port` | `KMC_TRACKER_SERIAL_PORT` | empty |
 | `-tracker-serial-baud` | `KMC_TRACKER_SERIAL_BAUD` | `115200` |
 | `-tracker-antenna-x` | `KMC_TRACKER_ANTENNA_X` | `0` |
@@ -264,10 +274,13 @@ Frontend configuration:
 | `NEXT_PUBLIC_TELEMETRY_API_URL` | `http://localhost:8080` | HTTP backend base URL |
 | `NEXT_PUBLIC_TELEMETRY_WS_URL` | derived from API URL | WebSocket telemetry URL |
 | `NEXT_PUBLIC_TELEMETRY_MODE` | `live` | set to `simulated` for generated telemetry |
+| `NEXT_PUBLIC_COMMANDS_ENABLED` | `false` | show simulated command console when `NEXT_PUBLIC_TELEMETRY_MODE=simulated` |
 
 ## Frontend Command Console
 
-The dashboard includes a `Commands` button in the mission controls row. It sends `POST /command` requests to `NEXT_PUBLIC_TELEMETRY_API_URL` and supports:
+The command console is disabled by default. In live mode the dashboard reads `GET /healthz` and only shows the `Commands` button when the backend reports `commands_enabled: true`.
+
+When enabled, it sends `POST /command` requests to `NEXT_PUBLIC_TELEMETRY_API_URL` and supports:
 
 - valve open/close commands
 - launch-control state switch commands
@@ -275,7 +288,7 @@ The dashboard includes a `Commands` button in the mission controls row. It sends
 - empty commands
 - raw command strings
 
-In simulated telemetry mode, command TX is also simulated locally. The UI shows a successful simulated send and does not contact the backend.
+In simulated telemetry mode, command TX stays hidden unless `NEXT_PUBLIC_COMMANDS_ENABLED=true` is set. Simulated sends are handled locally and do not contact the backend.
 
 ## Verification
 

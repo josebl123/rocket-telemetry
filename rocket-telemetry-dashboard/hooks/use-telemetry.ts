@@ -44,6 +44,7 @@ type TelemetryMode = 'live' | 'simulated'
 
 const DEFAULT_API_URL = 'http://localhost:8080'
 const RECONNECT_DELAY_MS = 1000
+const COMMANDS_CAPABILITY_POLL_MS = 5000
 const SIMULATED_UPDATE_INTERVAL_MS = 100
 const SIMULATED_LAUNCH_LAT = 28.5729
 const SIMULATED_LAUNCH_LNG = -80.6490
@@ -55,6 +56,11 @@ function getTelemetryApiUrl() {
 function getTelemetryMode(): TelemetryMode {
   const mode = process.env.NEXT_PUBLIC_TELEMETRY_MODE?.toLowerCase()
   return mode === 'simulated' || mode === 'simulation' || mode === 'mock' ? 'simulated' : 'live'
+}
+
+function getSimulatedCommandsEnabled() {
+  const value = process.env.NEXT_PUBLIC_COMMANDS_ENABLED?.trim().toLowerCase()
+  return value === '1' || value === 'true' || value === 'yes' || value === 'on'
 }
 
 function getTelemetryWebSocketUrl() {
@@ -94,6 +100,17 @@ function readNumber(record: BackendTelemetry, key: string): number | null {
 function readString(record: BackendTelemetry, key: string): string | null {
   const value = record[key]
   return typeof value === 'string' ? value : null
+}
+
+function readBoolean(record: BackendTelemetry, key: string): boolean | null {
+  const value = record[key]
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase()
+    if (normalized === 'true' || normalized === '1' || normalized === 'yes' || normalized === 'on') return true
+    if (normalized === 'false' || normalized === '0' || normalized === 'no' || normalized === 'off') return false
+  }
+  return null
 }
 
 function getSimulatedFlightPhase(missionTime: number): string {
@@ -319,6 +336,7 @@ export function useTelemetry() {
   const [launchPosition, setLaunchPosition] = useState<[number, number] | null>(null)
   const [isConnected, setIsConnected] = useState(false)
   const [isRunning, setIsRunning] = useState(true)
+  const [commandsEnabled, setCommandsEnabled] = useState(() => isSimulated ? getSimulatedCommandsEnabled() : false)
   const lastHistoryTime = useRef(-1)
   const telemetryRef = useRef<TelemetryData | null>(null)
   const isRunningRef = useRef(true)
@@ -389,6 +407,36 @@ export function useTelemetry() {
   useEffect(() => {
     isRunningRef.current = isRunning
   }, [isRunning])
+
+  useEffect(() => {
+    if (isSimulated) {
+      setCommandsEnabled(getSimulatedCommandsEnabled())
+      return
+    }
+
+    let cancelled = false
+
+    const loadCommandsCapability = async () => {
+      try {
+        const response = await fetch(`${getTelemetryApiUrl()}/healthz`, { cache: 'no-store' })
+        if (!response.ok) throw new Error('health request failed')
+
+        const payload = await response.json()
+        const enabled = isRecord(payload) ? readBoolean(payload, 'commands_enabled') : null
+        if (!cancelled) setCommandsEnabled(enabled === true)
+      } catch {
+        if (!cancelled) setCommandsEnabled(false)
+      }
+    }
+
+    loadCommandsCapability()
+    const interval = setInterval(loadCommandsCapability, COMMANDS_CAPABILITY_POLL_MS)
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [isSimulated])
 
   useEffect(() => {
     if (isSimulated) return
@@ -484,6 +532,7 @@ export function useTelemetry() {
     isConnected,
     missionTime: telemetry?.missionTime || 0,
     isRunning,
+    commandsEnabled,
     resetMission,
     togglePause,
     launchPosition: launchPosition || ([telemetry?.latitude || 0, telemetry?.longitude || 0] as [number, number]),
