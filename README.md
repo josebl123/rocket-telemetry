@@ -23,6 +23,7 @@ communication-module-safe
   - reads newline-terminated serial frames
   - parses 16 fixed-width ASCII integer fields
   - stores latest valid telemetry
+  - optionally forwards GPS position to a tracker serial port
   - broadcasts WebSocket/SSE updates
   - exposes health/latest endpoints
         |
@@ -30,6 +31,7 @@ communication-module-safe
         +--> GET /telemetry              WebSocket
         +--> GET /events/telemetry       SSE
         +--> POST /command               serial TX
+        +--> tracker serial TX           optional P,xa,ya,za,xr,yr,zr
         |
         v
 rocket-telemetry-dashboard
@@ -60,6 +62,18 @@ Terminal 1:
 cd communication-module-safe
 go run ./cmd/communication-module-safe \
   -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
+
+With optional tracker forwarding:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -tracker-serial-port /dev/ttyUSB1 \
+  -tracker-antenna-x -34.603722 \
+  -tracker-antenna-y -58.381592 \
+  -tracker-antenna-z 25 \
   -listen :8080
 ```
 
@@ -193,6 +207,21 @@ Field order:
 
 The payload does not currently include yaw. The dashboard keeps yaw at `0` until firmware exposes an explicit yaw/heading field or confirms that another field represents it.
 
+## Tracker Forwarding
+
+If `-tracker-serial-port` is configured, the backend writes one tracker packet for every valid telemetry frame:
+
+```text
+P,xa,ya,za,xr,yr,zr\n
+```
+
+Current mapping:
+
+- `xa,ya,za`: configured antenna/computer position from `-tracker-antenna-x`, `-tracker-antenna-y`, `-tracker-antenna-z`.
+- `xr,yr,zr`: rocket GNSS position from telemetry: latitude, longitude, altitude meters.
+
+That means `x=latitude`, `y=longitude`, and `z=altitude_m` until a different tracker coordinate convention is defined.
+
 ## Backend API
 
 - `GET /healthz`: health, telemetry freshness, last raw frame, last parser/transport errors, subscriber count.
@@ -216,6 +245,11 @@ Backend configuration is available as flags or `KMC_*` environment variables:
 | `-listen` | `KMC_LISTEN_ADDR` | `:8080` |
 | `-serial-port` | `KMC_SERIAL_PORT` | required |
 | `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` |
+| `-tracker-serial-port` | `KMC_TRACKER_SERIAL_PORT` | empty |
+| `-tracker-serial-baud` | `KMC_TRACKER_SERIAL_BAUD` | `115200` |
+| `-tracker-antenna-x` | `KMC_TRACKER_ANTENNA_X` | `0` |
+| `-tracker-antenna-y` | `KMC_TRACKER_ANTENNA_Y` | `0` |
+| `-tracker-antenna-z` | `KMC_TRACKER_ANTENNA_Z` | `0` |
 | `-allowed-origins` | `KMC_ALLOWED_ORIGINS` | local Next.js and Vite origins |
 | `-telemetry-stale-after` | `KMC_TELEMETRY_STALE_AFTER` | `4s` |
 | `-serial-read-timeout` | `KMC_SERIAL_READ_TIMEOUT` | `1s` |

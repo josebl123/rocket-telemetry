@@ -8,6 +8,7 @@
 - Split telemetry by newline.
 - Parse 16 fixed-width ASCII integer fields.
 - Reject malformed packets without overwriting the last good telemetry.
+- Optionally forward rocket GPS position to another USB serial tracker port.
 - Broadcast live telemetry over WebSocket and SSE.
 - Expose health/latest endpoints for dashboards and operations tools.
 - Accept typed or raw command requests and write them to serial.
@@ -68,6 +69,18 @@ go run ./cmd/communication-module-safe \
   -listen :8080
 ```
 
+Run with tracker forwarding:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -tracker-serial-port /dev/ttyUSB1 \
+  -tracker-antenna-x -34.603722 \
+  -tracker-antenna-y -58.381592 \
+  -tracker-antenna-z 25 \
+  -listen :8080
+```
+
 If opening the port fails with permission denied, add your user to the serial group and log out/in:
 
 ```bash
@@ -110,6 +123,11 @@ Flags and environment variables are equivalent.
 | `-listen` | `KMC_LISTEN_ADDR` | `:8080` | HTTP listen address |
 | `-serial-port` | `KMC_SERIAL_PORT` | required | USB serial device path |
 | `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` | serial baud rate |
+| `-tracker-serial-port` | `KMC_TRACKER_SERIAL_PORT` | empty | optional tracker USB serial device path |
+| `-tracker-serial-baud` | `KMC_TRACKER_SERIAL_BAUD` | `115200` | tracker serial baud rate |
+| `-tracker-antenna-x` | `KMC_TRACKER_ANTENNA_X` | `0` | antenna/computer X value sent as `xa` |
+| `-tracker-antenna-y` | `KMC_TRACKER_ANTENNA_Y` | `0` | antenna/computer Y value sent as `ya` |
+| `-tracker-antenna-z` | `KMC_TRACKER_ANTENNA_Z` | `0` | antenna/computer Z value sent as `za` |
 | `-allowed-origins` | `KMC_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173` | allowed CORS/WebSocket origins |
 | `-telemetry-stale-after` | `KMC_TELEMETRY_STALE_AFTER` | `4s` | age after which telemetry is marked stale |
 | `-serial-read-timeout` | `KMC_SERIAL_READ_TIMEOUT` | `1s` | serial read timeout |
@@ -178,6 +196,27 @@ Example parsed response shape:
   "raw_pitch_tenths": 456
 }
 ```
+
+## Tracker Forwarding
+
+When `-tracker-serial-port` is set, every valid telemetry frame is forwarded to the tracker serial port as:
+
+```text
+P,xa,ya,za,xr,yr,zr\n
+```
+
+The backend currently sends the packet without spaces:
+
+```text
+P,-34.6037220,-58.3815920,25.00,28.7561111,-80.3958333,123.00
+```
+
+Current mapping:
+
+- `xa,ya,za`: configured antenna/computer position from `-tracker-antenna-x`, `-tracker-antenna-y`, `-tracker-antenna-z`.
+- `xr,yr,zr`: rocket GNSS position from telemetry: `gnss_latitude`, `gnss_longitude`, `gnss_altitude_m`.
+
+This means `x=latitude`, `y=longitude`, and `z=altitude_m` for now. If the tracker later expects local Cartesian meters or ECEF coordinates, add that conversion before formatting the tracker packet.
 
 ## HTTP API
 

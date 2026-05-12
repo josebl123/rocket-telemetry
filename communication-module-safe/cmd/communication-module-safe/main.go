@@ -21,6 +21,7 @@ import (
 	"kranz/communication-module-safe/internal/pubsub"
 	"kranz/communication-module-safe/internal/serialio"
 	"kranz/communication-module-safe/internal/store"
+	"kranz/communication-module-safe/internal/tracker"
 )
 
 func main() {
@@ -37,6 +38,17 @@ func main() {
 	}
 	defer port.Close()
 
+	var trackerDevice *serialio.Device
+	var trackerPort serialio.Port
+	if cfg.TrackerSerialPort != "" {
+		trackerPort, err = serialio.Open(cfg.TrackerSerialPort, cfg.TrackerSerialBaud, cfg.SerialReadTimeout)
+		if err != nil {
+			logger.Fatalf("failed to open tracker serial port %q: %v", cfg.TrackerSerialPort, err)
+		}
+		defer trackerPort.Close()
+		logger.Printf("tracker forwarding enabled on %s at %d baud", cfg.TrackerSerialPort, cfg.TrackerSerialBaud)
+	}
+
 	rawLogWriter, rawLogCloser, err := openRawLog(cfg.RawLogDir)
 	if err != nil {
 		logger.Printf("raw logging disabled: %v", err)
@@ -46,6 +58,9 @@ func main() {
 	}
 
 	device := serialio.NewDevice(port, logger, rawLogWriter)
+	if trackerPort != nil {
+		trackerDevice = serialio.NewDevice(trackerPort, logger, rawLogWriter)
+	}
 	statusStore := store.New()
 	hub := pubsub.New[model.Telemetry](8)
 	server := httpapi.New(cfg, hub, statusStore, device, logger)
@@ -53,7 +68,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go runSerialLoop(ctx, cfg, device, statusStore, hub, logger)
+	go runSerialLoop(ctx, cfg, device, trackerDevice, statusStore, hub, logger)
 	go runTelemetryStaleLoop(ctx, cfg, statusStore, hub)
 
 	go func() {
@@ -78,6 +93,7 @@ func runSerialLoop(
 	ctx context.Context,
 	cfg config.Config,
 	device *serialio.Device,
+	trackerDevice *serialio.Device,
 	statusStore *store.Store,
 	hub *pubsub.Hub[model.Telemetry],
 	logger *log.Logger,
@@ -94,6 +110,21 @@ func runSerialLoop(
 
 		statusStore.UpdateTelemetry(telemetry, frame, receivedAt)
 		hub.Publish(telemetry)
+
+		if trackerDevice != nil {
+			packet := tracker.FormatPositionPacket(
+				tracker.AntennaPosition{
+					X: cfg.TrackerAntennaX,
+					Y: cfg.TrackerAntennaY,
+					Z: cfg.TrackerAntennaZ,
+				},
+				telemetry,
+			)
+			if err := trackerDevice.WriteCommand(packet); err != nil {
+				statusStore.RecordTransportError(fmt.Errorf("tracker serial write failed: %w", err))
+				logger.Printf("tracker serial write failed: %v", err)
+			}
+		}
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		statusStore.RecordTransportError(err)

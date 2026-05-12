@@ -13,6 +13,11 @@ type Config struct {
 	ListenAddr          string
 	SerialPort          string
 	SerialBaud          int
+	TrackerSerialPort   string
+	TrackerSerialBaud   int
+	TrackerAntennaX     float64
+	TrackerAntennaY     float64
+	TrackerAntennaZ     float64
 	AllowedOrigins      []string
 	TelemetryStaleAfter time.Duration
 	SerialReadTimeout   time.Duration
@@ -27,6 +32,11 @@ func Parse() (Config, error) {
 	flag.StringVar(&cfg.ListenAddr, "listen", envString("KMC_LISTEN_ADDR", ":8080"), "HTTP listen address")
 	flag.StringVar(&cfg.SerialPort, "serial-port", envString("KMC_SERIAL_PORT", ""), "Serial device path")
 	flag.IntVar(&cfg.SerialBaud, "serial-baud", envInt("KMC_SERIAL_BAUD", 115200), "Serial baud rate")
+	flag.StringVar(&cfg.TrackerSerialPort, "tracker-serial-port", envString("KMC_TRACKER_SERIAL_PORT", ""), "Optional tracker serial device path for forwarded GPS packets")
+	flag.IntVar(&cfg.TrackerSerialBaud, "tracker-serial-baud", envInt("KMC_TRACKER_SERIAL_BAUD", 115200), "Tracker serial baud rate")
+	flag.Float64Var(&cfg.TrackerAntennaX, "tracker-antenna-x", envFloat("KMC_TRACKER_ANTENNA_X", 0), "Tracker antenna/computer X position")
+	flag.Float64Var(&cfg.TrackerAntennaY, "tracker-antenna-y", envFloat("KMC_TRACKER_ANTENNA_Y", 0), "Tracker antenna/computer Y position")
+	flag.Float64Var(&cfg.TrackerAntennaZ, "tracker-antenna-z", envFloat("KMC_TRACKER_ANTENNA_Z", 0), "Tracker antenna/computer Z position")
 
 	allowedOrigins := flag.String(
 		"allowed-origins",
@@ -52,11 +62,18 @@ func Parse() (Config, error) {
 	flag.Parse()
 
 	cfg.SerialPort = strings.TrimSpace(cfg.SerialPort)
+	cfg.TrackerSerialPort = strings.TrimSpace(cfg.TrackerSerialPort)
 	if cfg.SerialPort == "" {
 		return Config{}, fmt.Errorf("-serial-port is required")
 	}
 	if cfg.SerialBaud <= 0 {
 		return Config{}, fmt.Errorf("-serial-baud must be positive")
+	}
+	if cfg.TrackerSerialPort != "" && cfg.TrackerSerialBaud <= 0 {
+		return Config{}, fmt.Errorf("-tracker-serial-baud must be positive")
+	}
+	if cfg.TrackerSerialPort != "" && cfg.TrackerSerialPort == cfg.SerialPort {
+		return Config{}, fmt.Errorf("-tracker-serial-port must be different from -serial-port")
 	}
 	if cfg.MaxFrameBytes < 64 {
 		return Config{}, fmt.Errorf("-max-frame-bytes must be at least 64")
@@ -80,6 +97,18 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envFloat(key string, fallback float64) float64 {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
 	if err != nil {
 		return fallback
 	}
