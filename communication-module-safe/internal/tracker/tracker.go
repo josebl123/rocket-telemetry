@@ -14,7 +14,7 @@ type AntennaPosition struct {
 
 func FormatPositionPacket(antenna AntennaPosition, telemetry model.Telemetry) []byte {
 	return []byte(fmt.Sprintf(
-		"P,%.7f,%.7f,%.2f,%.7f,%.7f,%.2f\n",
+		"P,%.7f,%.7f,%.2f,%.7f,%.7f,%.2f,;\n",
 		antenna.X,
 		antenna.Y,
 		antenna.Z,

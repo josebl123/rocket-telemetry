@@ -31,7 +31,7 @@ communication-module-safe
         +--> GET /telemetry              WebSocket
         +--> GET /events/telemetry       SSE
         +--> POST /command               optional serial TX, disabled by default
-        +--> tracker serial TX           optional P,xa,ya,za,xr,yr,zr
+        +--> tracker serial TX           optional P,xa,ya,za,xr,yr,zr,;
         |
         v
 rocket-telemetry-dashboard
@@ -221,13 +221,14 @@ The payload does not currently include yaw. The dashboard keeps yaw at `0` until
 If `-tracker-serial-port` is configured, the backend writes one tracker packet for every valid telemetry frame:
 
 ```text
-P,xa,ya,za,xr,yr,zr\n
+P,xa,ya,za,xr,yr,zr,;\n
 ```
 
 Current mapping:
 
 - `xa,ya,za`: configured antenna/computer position from `-tracker-antenna-x`, `-tracker-antenna-y`, `-tracker-antenna-z`.
 - `xr,yr,zr`: rocket GNSS position from telemetry: latitude, longitude, altitude meters.
+- `;`: explicit end-of-payload marker before the newline.
 
 That means `x=latitude`, `y=longitude`, and `z=altitude_m` until a different tracker coordinate convention is defined.
 

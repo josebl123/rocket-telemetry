@@ -16,7 +16,7 @@ func TestFormatPositionPacket(t *testing.T) {
 		},
 	))
 
-	want := "P,-34.6037220,-58.3815920,25.40,28.7561111,-80.3958333,123.00\n"
+	want := "P,-34.6037220,-58.3815920,25.40,28.7561111,-80.3958333,123.00,;\n"
 	if got != want {
 		t.Fatalf("FormatPositionPacket() = %q, want %q", got, want)
 	}

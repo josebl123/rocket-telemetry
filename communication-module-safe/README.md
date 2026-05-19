@@ -212,19 +212,20 @@ Example parsed response shape:
 When `-tracker-serial-port` is set, every valid telemetry frame is forwarded to the tracker serial port as:
 
 ```text
-P,xa,ya,za,xr,yr,zr\n
+P,xa,ya,za,xr,yr,zr,;\n
 ```
 
 The backend currently sends the packet without spaces:
 
 ```text
-P,-34.6037220,-58.3815920,25.00,28.7561111,-80.3958333,123.00
+P,-34.6037220,-58.3815920,25.00,28.7561111,-80.3958333,123.00,;
 ```
 
 Current mapping:
 
 - `xa,ya,za`: configured antenna/computer position from `-tracker-antenna-x`, `-tracker-antenna-y`, `-tracker-antenna-z`.
 - `xr,yr,zr`: rocket GNSS position from telemetry: `gnss_latitude`, `gnss_longitude`, `gnss_altitude_m`.
+- `;`: explicit end-of-payload marker before the newline.
 
 This means `x=latitude`, `y=longitude`, and `z=altitude_m` for now. If the tracker later expects local Cartesian meters or ECEF coordinates, add that conversion before formatting the tracker packet.
 
