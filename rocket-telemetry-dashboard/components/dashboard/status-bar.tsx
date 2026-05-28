@@ -10,7 +10,7 @@ interface StatusBarProps {
   satellites: number
   isConnected: boolean
   signalStrength: number
-  batteryLevel: number
+  batteryVoltage: number
   connectionStatus: string
 }
 
@@ -26,13 +26,12 @@ function formatMissionTime(seconds: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`
 }
 
-function StatusBarComponent({ missionTime, satellites, isConnected, signalStrength, batteryLevel, phase, connectionStatus }: StatusBarProps) {
+function StatusBarComponent({ missionTime, satellites, isConnected, signalStrength, batteryVoltage, phase, connectionStatus }: StatusBarProps) {
   const linkLabel = isConnected ? connectionStatus : 'OFFLINE'
 
   const getBatteryColor = () => {
-    if (batteryLevel > 50) return 'text-green-400'
-    if (batteryLevel > 20) return 'text-yellow-400'
-    return 'text-red-400'
+    if (batteryVoltage <= 0) return 'text-red-400'
+    return 'text-primary'
   }
 
   const getSignalBars = () => {
@@ -88,10 +87,10 @@ function StatusBarComponent({ missionTime, satellites, isConnected, signalStreng
         </div>
       </div>
 
-      {/* Flight Phase */}
+      {/* State */}
       <div className="flex items-center gap-3">
         <div className="text-center">
-          <div className="text-xs text-muted-foreground uppercase tracking-wider">Flight Phase</div>
+          <div className="text-xs text-muted-foreground uppercase tracking-wider">State</div>
           <p className={cn(
             "text-lg font-semibold text-center gap-2",
             getPhaseColor()
@@ -123,7 +122,7 @@ function StatusBarComponent({ missionTime, satellites, isConnected, signalStreng
         <div className="text-center">
           <div className="text-xs text-muted-foreground uppercase tracking-wider">Battery</div>
           <div className={cn("text-lg font-mono font-semibold", getBatteryColor())}>
-            {batteryLevel.toFixed(0)}%
+            {batteryVoltage.toFixed(2)} V
           </div>
         </div>
       </div>

@@ -20,6 +20,6 @@ func FormatPositionPacket(antenna AntennaPosition, telemetry model.Telemetry) []
 		antenna.Z,
 		telemetry.GNSSLatitude,
 		telemetry.GNSSLongitude,
-		float64(telemetry.GNSSAltitudeM),
+		telemetry.GNSSHMSLM,
 	))
 }

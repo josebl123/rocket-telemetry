@@ -12,7 +12,7 @@ func TestFormatPositionPacket(t *testing.T) {
 		model.Telemetry{
 			GNSSLatitude:  28.7561111111,
 			GNSSLongitude: -80.3958333333,
-			GNSSAltitudeM: 123,
+			GNSSHMSLM:     123,
 		},
 	))
 

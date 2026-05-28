@@ -60,7 +60,7 @@ export default function Dashboard() {
         satellites={telemetry.satellites}
         isConnected={isConnected}
         signalStrength={telemetry.signalStrength}
-        batteryLevel={telemetry.batteryLevel}
+        batteryVoltage={telemetry.batteryVoltage}
         connectionStatus={telemetry.connectionStatus}
       />
 
@@ -94,10 +94,10 @@ export default function Dashboard() {
                   size={120}
                 />
                 <SpeedDial
-                  value={Math.abs(telemetry.adxlY)}
-                  maxValue={2000}
-                  unit="raw"
-                  label="ADXL Y"
+                  value={telemetry.adxlMagnitude}
+                  maxValue={30}
+                  unit="g"
+                  label="ADXL |a|"
                   size={120}
                 />
               </div>
@@ -120,49 +120,21 @@ export default function Dashboard() {
           <DataPanel title="Telemetry Data" className="flex-1">
             <TelemetryGrid
               altitude={telemetry.altitude}
-              gnssAltitude={telemetry.gnssAltitude}
               velocity={telemetry.velocity}
-              adxlY={telemetry.adxlY}
-              iimY={telemetry.iimY}
-              fsmState={telemetry.fsmState}
-              packetNumber={telemetry.packetNumber}
-              pressureHpa={telemetry.pressureHpa}
-              mach={telemetry.mach}
+              gnssHorizontalAccuracy={telemetry.gnssHorizontalAccuracy}
+              gnssVerticalAccuracy={telemetry.gnssVerticalAccuracy}
               verticalVelocity={telemetry.verticalVelocity}
             />
           </DataPanel>
-          
-          {/* Mission Controls */}
-          <div className="flex gap-2 h-10">
-            <Button 
-              variant="outline" 
-              size="sm" 
-              onClick={togglePause}
-              className="flex-1 hover:text-white/80"
-            >
-              {isRunning ? <Pause className="w-4 h-4 mr-2" /> : <Play className="w-4 h-4 mr-2" />}
-              {isRunning ? 'Pause Stream' : 'Resume Stream'}
-            </Button>
-            <Button 
-              variant="outline" 
-              size="sm" 
-              onClick={resetMission}
-              className="flex-1 hover:text-white/80"
-            >
-              <RotateCcw className="w-4 h-4 mr-2" />
-              Reset Trace
-            </Button>
-            {commandsEnabled && <CommandDialog className="flex-1 hover:text-white/80" />}
-          </div>
         </div>
 
         {/* Right Column: Vehicle Attitude with 3D Rocket */}
         <DataPanel title="Vehicle Attitude" className="col-span-3 row-span-6">
           <div className="h-full flex flex-col">
             <AttitudeDisplay
-              pitch={telemetry.pitch}
-              iimY={telemetry.iimY}
-              roll={telemetry.roll}
+              gyroX={telemetry.imuGyroX}
+              gyroY={telemetry.imuGyroY}
+              gyroZ={telemetry.imuGyroZ}
             />
             <div className="flex-1 min-h-0">
               <RocketModel
@@ -173,6 +145,30 @@ export default function Dashboard() {
             </div>
           </div>
         </DataPanel>
+      </div>
+
+      <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={togglePause}
+          className="h-10 w-10 bg-background/85 backdrop-blur hover:text-white/80"
+          title={isRunning ? 'Pause Stream' : 'Resume Stream'}
+          aria-label={isRunning ? 'Pause Stream' : 'Resume Stream'}
+        >
+          {isRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={resetMission}
+          className="h-10 w-10 bg-background/85 backdrop-blur hover:text-white/80"
+          title="Reset Trace"
+          aria-label="Reset Trace"
+        >
+          <RotateCcw className="w-4 h-4" />
+        </Button>
+        {commandsEnabled && <CommandDialog className="h-10 bg-background/85 backdrop-blur hover:text-white/80" compact />}
       </div>
     </div>
   )

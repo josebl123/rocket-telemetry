@@ -7,11 +7,12 @@ interface DataItemProps {
   label: string
   value: string | number
   unit?: string
+  precision?: number
   trend?: 'up' | 'down' | 'stable'
   highlight?: boolean
 }
 
-function DataItem({ label, value, unit, trend, highlight }: DataItemProps) {
+function DataItem({ label, value, unit, precision = 2, trend, highlight }: DataItemProps) {
   return (
     <div className={cn(
       "flex flex-col p-2 rounded-lg bg-secondary/30 border border-border/50",
@@ -23,7 +24,7 @@ function DataItem({ label, value, unit, trend, highlight }: DataItemProps) {
           "text-lg font-mono font-bold",
           highlight ? "text-primary" : "text-foreground"
         )}>
-          {typeof value === 'number' ? value.toFixed(2) : value}
+          {typeof value === 'number' ? value.toFixed(precision) : value}
         </span>
         {unit && <span className="text-xs text-muted-foreground">{unit}</span>}
         {trend && (
@@ -44,25 +45,25 @@ function DataItem({ label, value, unit, trend, highlight }: DataItemProps) {
 }
 
 interface AttitudeDisplayProps {
-  pitch: number
-  iimY: number
-  roll: number
+  gyroX: number
+  gyroY: number
+  gyroZ: number
 }
 
-export function AttitudeDisplay({ pitch, iimY, roll }: AttitudeDisplayProps) {
+export function AttitudeDisplay({ gyroX, gyroY, gyroZ }: AttitudeDisplayProps) {
   return (
     <div className="grid grid-cols-3 gap-2 mb-2">
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
-        <div className="text-xs text-muted-foreground">Pitch</div>
-        <div className="text-base font-mono font-bold text-foreground">{pitch.toFixed(1)}°</div>
+        <div className="text-xs text-muted-foreground">Gyro X</div>
+        <div className="text-sm font-mono font-bold text-foreground">{gyroX.toFixed(1)}°/s</div>
       </div>
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
-        <div className="text-xs text-muted-foreground">IIM Y</div>
-        <div className="text-base font-mono font-bold text-foreground">{iimY.toFixed(0)}</div>
+        <div className="text-xs text-muted-foreground">Gyro Y</div>
+        <div className="text-sm font-mono font-bold text-foreground">{gyroY.toFixed(1)}°/s</div>
       </div>
       <div className="text-center p-2 rounded bg-secondary/30 border border-border/50">
-        <div className="text-xs text-muted-foreground">Roll</div>
-        <div className="text-base font-mono font-bold text-foreground">{roll.toFixed(1)}°</div>
+        <div className="text-xs text-muted-foreground">Gyro Z</div>
+        <div className="text-sm font-mono font-bold text-foreground">{gyroZ.toFixed(1)}°/s</div>
       </div>
     </div>
   )
@@ -92,80 +93,53 @@ export function DataPanel({ title, children, className }: DataPanelProps) {
 
 interface TelemetryGridProps {
   altitude: number
-  gnssAltitude: number
   velocity: number
-  adxlY: number
-  iimY: number
-  fsmState: number
-  packetNumber: number
-  pressureHpa: number
-  mach: number
+  gnssHorizontalAccuracy: number
+  gnssVerticalAccuracy: number
   verticalVelocity: number
 }
 
 function TelemetryGridComponent({
   altitude,
-  gnssAltitude,
   velocity,
-  adxlY,
-  iimY,
-  fsmState,
-  packetNumber,
-  pressureHpa,
-  mach,
+  gnssHorizontalAccuracy,
+  gnssVerticalAccuracy,
   verticalVelocity,
 }: TelemetryGridProps) {
   return (
     <div className="grid grid-cols-2 gap-2 h-full content-start">
       <DataItem
-        label="Baro Altitude"
-        value={(altitude / 1000).toFixed(2)}
-        unit="km"
+        label="Altitude"
+        value={altitude}
+        unit="m"
+        precision={1}
         highlight
         trend={verticalVelocity > 0 ? 'up' : verticalVelocity < 0 ? 'down' : 'stable'}
       />
       <DataItem
         label="Vertical Vel."
-        value={verticalVelocity.toFixed(1)}
+        value={verticalVelocity}
         unit="m/s"
+        precision={1}
         trend={verticalVelocity > 0 ? 'up' : 'down'}
       />
       <DataItem
-        label="Velocity"
-        value={velocity.toFixed(2)}
+        label="Ground Speed"
+        value={velocity}
         unit="m/s"
+        precision={2}
       />
       <DataItem
-        label="GNSS Altitude"
-        value={gnssAltitude.toFixed(0)}
+        label="GNSS H Acc"
+        value={gnssHorizontalAccuracy}
         unit="m"
+        precision={2}
       />
       <DataItem
-        label="ADXL Y"
-        value={adxlY.toFixed(0)}
-      />
-      <DataItem
-        label="IIM Y"
-        value={iimY.toFixed(0)}
-      />
-      <DataItem
-        label="Mach"
-        value={mach.toFixed(2)}
-        unit="M"
-        highlight={mach > 1}
-      />
-      <DataItem
-        label="Pressure"
-        value={pressureHpa.toFixed(0)}
-        unit="hPa"
-      />
-      <DataItem
-        label="FSM State"
-        value={fsmState.toFixed(0)}
-      />
-      <DataItem
-        label="Packet"
-        value={packetNumber.toFixed(0)}
+        label="GNSS V Acc"
+        value={gnssVerticalAccuracy}
+        unit="m"
+        precision={2}
       />
     </div>
   )

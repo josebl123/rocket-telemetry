@@ -98,17 +98,18 @@ func runSerialLoop(
 	hub *pubsub.Hub[model.Telemetry],
 	logger *log.Logger,
 ) {
-	err := device.ReadLoop(ctx, cfg.MaxFrameBytes, func(frame string, receivedAt time.Time) {
-		statusStore.RecordRawFrame(frame, receivedAt)
+	err := device.ReadBinaryFrameLoop(ctx, protocol.TelemetryHeader, protocol.TelemetryPayloadBytes, func(frame []byte, rawFrame []byte, receivedAt time.Time) {
+		rawFrameHex := serialio.FormatBytes(rawFrame)
+		statusStore.RecordRawFrame(rawFrameHex, receivedAt)
 
 		telemetry, err := protocol.ParseTelemetryFrame(frame, receivedAt)
 		if err != nil {
-			statusStore.RecordParseError(frame, receivedAt, err)
+			statusStore.RecordParseError(rawFrameHex, receivedAt, err)
 			logger.Printf("dropping malformed telemetry frame: %v", err)
 			return
 		}
 
-		statusStore.UpdateTelemetry(telemetry, frame, receivedAt)
+		statusStore.UpdateTelemetry(telemetry, rawFrameHex, receivedAt)
 		hub.Publish(telemetry)
 
 		if trackerDevice != nil {

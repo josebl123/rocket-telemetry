@@ -2,7 +2,7 @@
 
 Rocket Telemetry is a two-part stack for receiving rocket telemetry over USB serial and visualizing it in a live operations dashboard.
 
-- `communication-module-safe`: Go backend that reads the USB serial stream, parses fixed-width telemetry packets, stores the latest valid frame, exposes health/API endpoints, and broadcasts live updates.
+- `communication-module-safe`: Go backend that reads the USB serial stream, parses binary telemetry packets, stores the latest valid frame, exposes health/API endpoints, and broadcasts live updates.
 - `rocket-telemetry-dashboard`: Next.js frontend that consumes the backend stream or generates simulated telemetry for UI visualization without hardware.
 
 ## Repository Layout
@@ -20,8 +20,8 @@ USB serial telemetry source
         |
         v
 communication-module-safe
-  - reads newline-terminated serial frames
-  - parses 16 fixed-width ASCII integer fields
+  - reads binary frames with `5A A5` header
+  - parses 137-byte little-endian telemetry payloads
   - stores latest valid telemetry
   - optionally forwards GPS position to a tracker serial port
   - broadcasts WebSocket/SSE updates
@@ -185,36 +185,58 @@ Close any other serial monitor before starting the backend.
 
 ## Telemetry Packet
 
-The backend expects one newline-terminated fixed-width ASCII packet:
+The backend expects a binary packet:
 
-- 16 integer fields
-- 6 ASCII characters per field
-- `96` bytes after trimming `\n`
-- `97` bytes on the wire including `\n`
-- fields are space-padded, right-justified integers
+- `2` byte header on the wire: `5A A5`.
+- `137` byte payload after the header.
+- `139` total bytes per frame on the wire.
+- Payload fields are little-endian.
+- `float32` values are IEEE-754.
+- CRC16 is parsed and exposed as `crc16`, but not validated until the exact CRC variant is confirmed.
 
-Field order:
+Payload layout:
 
-| # | Raw field | Backend JSON | Conversion |
-|---|---|---|---|
-| 1 | mission time `HMMSS` | `mission_time_hmmss`, `mission_time_seconds` | parsed to seconds |
-| 2 | packet number | `packet_number` | raw integer |
-| 3 | FSM state | `fsm_state` | raw integer |
-| 4 | battery percent | `battery_percent` | raw integer |
-| 5 | ADXL Y | `adxl_y` | raw integer, unit not confirmed |
-| 6 | IIM Y | `iim_y` | raw integer, unit not confirmed |
-| 7 | roll x10 | `roll_degrees`, `raw_roll_tenths` | divided by 10 |
-| 8 | pitch x10 | `pitch_degrees`, `raw_pitch_tenths` | divided by 10 |
-| 9 | velocity cm/s | `velocity_cm_s`, `velocity_m_s` | divided by 100 |
-| 10 | barometric altitude cm | `baro_altitude_cm`, `baro_altitude_m` | divided by 100 |
-| 11 | GNSS latitude `DDMMSS` | `gnss_latitude` | north, converted to decimal degrees |
-| 12 | GNSS longitude `DDMMSS` | `gnss_longitude` | west, converted to negative decimal degrees |
-| 13 | GNSS altitude m | `gnss_altitude_m` | raw integer |
-| 14 | satellites | `satellites` | raw integer |
-| 15 | pressure hPa | `pressure_hpa`, `pressure_kpa` | divided by 10 for kPa |
-| 16 | temperature | `temperature_celsius` | interpreted as Celsius |
+| Offset | Size | Type | Backend JSON | Conversion |
+|---|---:|---|---|---|
+| 0 | 8 | `uint64` | `timestamp_us`, `mission_time_seconds` | seconds = `/ 1e6` |
+| 8 | 4 | `uint32` | `frame_number`, `packet_number` | raw |
+| 12 | 8 | `uint64` | `imu_timestamp_us` | raw |
+| 20 | 4 | `float32` | `imu_accel_x_g` | raw g |
+| 24 | 4 | `float32` | `imu_accel_y_g` | raw g |
+| 28 | 4 | `float32` | `imu_accel_z_g` | raw g |
+| 32 | 4 | `float32` | `imu_gyro_x_dps` | deg/s |
+| 36 | 4 | `float32` | `imu_gyro_y_dps` | deg/s |
+| 40 | 4 | `float32` | `imu_gyro_z_dps` | deg/s |
+| 44 | 4 | `float32` | `imu_temp1_c` | diagnostic |
+| 48 | 4 | `float32` | `imu_temp2_c` | diagnostic |
+| 52 | 4 | `uint32` | `imu_error_count` | raw |
+| 56 | 4 | `float32` | `adxl_x_g` | raw g |
+| 60 | 4 | `float32` | `adxl_y_g` | raw g |
+| 64 | 4 | `float32` | `adxl_z_g` | raw g |
+| 68 | 4 | `float32` | `baro_pressure_mbar`, `pressure_hpa`, `pressure_kpa` | kPa = `/ 10` |
+| 72 | 4 | `float32` | `baro_temperature_c`, `temperature_celsius` | primary temperature |
+| 76 | 4 | `float32` | `baro_altitude_m` | shown as Baro Altitude |
+| 80 | 2 | `uint16` | `battery_mv`, `battery_v` | volts = `/ 1000` |
+| 82 | 4 | `uint32` | `gnss_itow_ms` | raw |
+| 86 | 4 | `int32` | `gnss_longitude` | deg = `/ 1e7` |
+| 90 | 4 | `int32` | `gnss_latitude` | deg = `/ 1e7` |
+| 94 | 4 | `int32` | `gnss_height_m` | meters = `/ 1000` |
+| 98 | 4 | `int32` | `gnss_hmsl_m`, `gnss_altitude_m` | meters = `/ 1000` |
+| 102 | 4 | `int32` | `gnss_vel_n_m_s` | m/s = `/ 1000` |
+| 106 | 4 | `int32` | `gnss_vel_e_m_s` | m/s = `/ 1000` |
+| 110 | 4 | `int32` | `gnss_vel_d_m_s` | m/s = `/ 1000` |
+| 114 | 4 | `int32` | `gnss_ground_speed_m_s`, `velocity_m_s` | m/s = `/ 1000` |
+| 118 | 4 | `uint32` | `gnss_h_acc_m` | meters = `/ 1000` |
+| 122 | 4 | `uint32` | `gnss_v_acc_m` | meters = `/ 1000` |
+| 126 | 4 | `uint32` | `gnss_s_acc_m_s` | m/s = `/ 1000` |
+| 130 | 1 | `uint8` | `gnss_fix_type` | raw |
+| 131 | 1 | `uint8` | `satellites` | raw |
+| 132 | 1 | `uint8` | `gnss_flags` | exposed, ignored by UI |
+| 133 | 1 | `uint8` | `gnss_reserved` | raw |
+| 134 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
+| 135 | 2 | `uint16` | `crc16` | parsed, not validated yet |
 
-The payload does not currently include yaw. The dashboard keeps yaw at `0` until firmware exposes an explicit yaw/heading field or confirms that another field represents it.
+The dashboard estimates pitch and roll from gyro data for the 3D model. Yaw is fixed at `0`.
 
 ## Tracker Forwarding
 
@@ -227,10 +249,10 @@ P,xa,ya,za,xr,yr,zr,;\n
 Current mapping:
 
 - `xa,ya,za`: configured antenna/computer position from `-tracker-antenna-x`, `-tracker-antenna-y`, `-tracker-antenna-z`.
-- `xr,yr,zr`: rocket GNSS position from telemetry: latitude, longitude, altitude meters.
+- `xr,yr,zr`: rocket GNSS position from telemetry: latitude, longitude, GNSS height over mean sea level meters.
 - `;`: explicit end-of-payload marker before the newline.
 
-That means `x=latitude`, `y=longitude`, and `z=altitude_m` until a different tracker coordinate convention is defined.
+That means `x=latitude`, `y=longitude`, and `z=gnss_hmsl_m` until a different tracker coordinate convention is defined.
 
 ## Backend API
 
@@ -264,7 +286,6 @@ Backend configuration is available as flags or `KMC_*` environment variables:
 | `-allowed-origins` | `KMC_ALLOWED_ORIGINS` | local Next.js and Vite origins |
 | `-telemetry-stale-after` | `KMC_TELEMETRY_STALE_AFTER` | `4s` |
 | `-serial-read-timeout` | `KMC_SERIAL_READ_TIMEOUT` | `1s` |
-| `-max-frame-bytes` | `KMC_MAX_FRAME_BYTES` | `256` |
 | `-raw-log-dir` | `KMC_RAW_LOG_DIR` | empty |
 | `-write-timeout` | `KMC_WRITE_TIMEOUT` | `5s` |
 

@@ -22,7 +22,6 @@ type Config struct {
 	AllowedOrigins      []string
 	TelemetryStaleAfter time.Duration
 	SerialReadTimeout   time.Duration
-	MaxFrameBytes       int
 	RawLogDir           string
 	WriteTimeout        time.Duration
 }
@@ -57,7 +56,6 @@ func Parse() (Config, error) {
 		envDuration("KMC_SERIAL_READ_TIMEOUT", 1*time.Second),
 		"Serial read timeout",
 	)
-	flag.IntVar(&cfg.MaxFrameBytes, "max-frame-bytes", envInt("KMC_MAX_FRAME_BYTES", 256), "Maximum telemetry frame size before dropping it")
 	flag.StringVar(&cfg.RawLogDir, "raw-log-dir", envString("KMC_RAW_LOG_DIR", ""), "Optional directory for raw serial logs")
 	flag.DurationVar(&cfg.WriteTimeout, "write-timeout", envDuration("KMC_WRITE_TIMEOUT", 5*time.Second), "HTTP/WebSocket write timeout")
 
@@ -77,10 +75,6 @@ func Parse() (Config, error) {
 	if cfg.TrackerSerialPort != "" && cfg.TrackerSerialPort == cfg.SerialPort {
 		return Config{}, fmt.Errorf("-tracker-serial-port must be different from -serial-port")
 	}
-	if cfg.MaxFrameBytes < 64 {
-		return Config{}, fmt.Errorf("-max-frame-bytes must be at least 64")
-	}
-
 	cfg.AllowedOrigins = splitCommaSeparated(*allowedOrigins)
 	return cfg, nil
 }

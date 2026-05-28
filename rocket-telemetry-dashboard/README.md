@@ -101,33 +101,34 @@ The hook in `hooks/use-telemetry.ts` normalizes backend JSON into the UI model.
 Direct backend fields displayed:
 
 - mission time
-- packet number
-- FSM state
-- battery percent
-- ADXL Y
-- IIM Y
-- roll
-- pitch
-- velocity
-- barometric altitude
+- battery voltage
+- ADXL magnitude
+- IMU gyro X/Y/Z
+- ground speed
+- Baro Altitude
 - GNSS latitude/longitude
-- GNSS altitude
+- GNSS fix type
+- GNSS horizontal/vertical accuracy
 - satellites
 - pressure
-- temperature
+- barometric temperature
+
+The compact `Telemetry Data` panel intentionally shows only Baro Altitude, vertical velocity, ground speed, and GNSS horizontal/vertical accuracy. Battery, temperature, pressure, ADXL magnitude, GNSS state, and gyro values live in the status bar, gauges, map, chart, and vehicle-attitude areas instead of that panel.
 
 Frontend-derived fields:
 
 - vertical velocity: computed from barometric altitude over mission time
-- Mach: computed as `velocity_m_s / 343`
+- Mach: computed as `gnss_ground_speed_m_s / 343`
 - flight path: accumulated GNSS positions
+- estimated pitch/roll: integrated from IMU gyro for the 3D model
 - link state: based on backend/WebSocket connection and backend `connection_status`
 
 Known telemetry gaps:
 
-- The payload does not include explicit yaw, so the 3D model receives `yaw = 0`.
-- `ADXL Y` and `IIM Y` are displayed as raw values until firmware confirms units/scaling.
-- Temperature is interpreted as Celsius.
+- The payload does not include absolute yaw, so the 3D model keeps `yaw = 0`.
+- Pitch/roll are visual estimates from gyro data, not flight-critical attitude.
+- Battery is shown as voltage because pack chemistry/cell count thresholds are not configured yet.
+- IMU temp fields are received but not emphasized; barometric temperature is the primary displayed temperature.
 
 ## Simulated Telemetry
 

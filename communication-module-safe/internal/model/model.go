@@ -30,28 +30,65 @@ const (
 type Telemetry struct {
 	ReceivedAt         time.Time `json:"received_at"`
 	ConnectionStatus   string    `json:"connection_status"`
-	MissionTimeHMMSS   int       `json:"mission_time_hmmss"`
-	MissionTimeSeconds int       `json:"mission_time_seconds"`
-	PacketNumber       int       `json:"packet_number"`
-	FSMState           int       `json:"fsm_state"`
-	BatteryPercent     int       `json:"battery_percent"`
-	ADXLY              int       `json:"adxl_y"`
-	IIMY               int       `json:"iim_y"`
-	RollDegrees        float64   `json:"roll_degrees"`
-	PitchDegrees       float64   `json:"pitch_degrees"`
-	VelocityCMS        int       `json:"velocity_cm_s"`
-	VelocityMS         float64   `json:"velocity_m_s"`
-	BaroAltitudeCM     int       `json:"baro_altitude_cm"`
-	BaroAltitudeM      float64   `json:"baro_altitude_m"`
-	GNSSLatitude       float64   `json:"gnss_latitude"`
-	GNSSLongitude      float64   `json:"gnss_longitude"`
-	GNSSAltitudeM      int       `json:"gnss_altitude_m"`
-	Satellites         int       `json:"satellites"`
-	PressureHPA        int       `json:"pressure_hpa"`
-	PressureKPA        float64   `json:"pressure_kpa"`
-	TemperatureCelsius int       `json:"temperature_celsius"`
-	RawRollTenths      int       `json:"raw_roll_tenths"`
-	RawPitchTenths     int       `json:"raw_pitch_tenths"`
+	TimestampUS        uint64    `json:"timestamp_us"`
+	IMUTimestampUS     uint64    `json:"imu_timestamp_us"`
+	FrameNumber        uint32    `json:"frame_number"`
+	PacketNumber       uint32    `json:"packet_number"`
+	MissionTimeSeconds float64   `json:"mission_time_seconds"`
+
+	IMUAccelXG         float64 `json:"imu_accel_x_g"`
+	IMUAccelYG         float64 `json:"imu_accel_y_g"`
+	IMUAccelZG         float64 `json:"imu_accel_z_g"`
+	IMUAccelMagnitudeG float64 `json:"imu_accel_magnitude_g"`
+	IMUGyroXDPS        float64 `json:"imu_gyro_x_dps"`
+	IMUGyroYDPS        float64 `json:"imu_gyro_y_dps"`
+	IMUGyroZDPS        float64 `json:"imu_gyro_z_dps"`
+	IMUTemp1C          float64 `json:"imu_temp1_c"`
+	IMUTemp2C          float64 `json:"imu_temp2_c"`
+	IMUErrorCount      uint32  `json:"imu_error_count"`
+
+	ADXLXG         float64 `json:"adxl_x_g"`
+	ADXLYG         float64 `json:"adxl_y_g"`
+	ADXLZG         float64 `json:"adxl_z_g"`
+	ADXLMagnitudeG float64 `json:"adxl_magnitude_g"`
+
+	BaroPressureMbar float64 `json:"baro_pressure_mbar"`
+	BaroPressureKPA  float64 `json:"baro_pressure_kpa"`
+	BaroTemperatureC float64 `json:"baro_temperature_c"`
+	BaroAltitudeM    float64 `json:"baro_altitude_m"`
+
+	BatteryMV uint16  `json:"battery_mv"`
+	BatteryV  float64 `json:"battery_v"`
+
+	GNSSITOWMS         uint32  `json:"gnss_itow_ms"`
+	GNSSLongitudeDegE7 int32   `json:"gnss_lon_deg_e7"`
+	GNSSLatitudeDegE7  int32   `json:"gnss_lat_deg_e7"`
+	GNSSHeightMM       int32   `json:"gnss_height_mm"`
+	GNSSHMSLMM         int32   `json:"gnss_hmsl_mm"`
+	GNSSLatitude       float64 `json:"gnss_latitude"`
+	GNSSLongitude      float64 `json:"gnss_longitude"`
+	GNSSHeightM        float64 `json:"gnss_height_m"`
+	GNSSHMSLM          float64 `json:"gnss_hmsl_m"`
+	GNSSAltitudeM      float64 `json:"gnss_altitude_m"`
+	GNSSVelNMS         float64 `json:"gnss_vel_n_m_s"`
+	GNSSVelEMS         float64 `json:"gnss_vel_e_m_s"`
+	GNSSVelDMS         float64 `json:"gnss_vel_d_m_s"`
+	GNSSGroundSpeedMS  float64 `json:"gnss_ground_speed_m_s"`
+	GNSSHAccM          float64 `json:"gnss_h_acc_m"`
+	GNSSVAccM          float64 `json:"gnss_v_acc_m"`
+	GNSSSAccMS         float64 `json:"gnss_s_acc_m_s"`
+	GNSSFixType        uint8   `json:"gnss_fix_type"`
+	Satellites         int     `json:"satellites"`
+	GNSSFlags          uint8   `json:"gnss_flags"`
+	GNSSReserved       uint8   `json:"gnss_reserved"`
+
+	Freshness uint8  `json:"freshness"`
+	CRC16     uint16 `json:"crc16"`
+
+	VelocityMS         float64 `json:"velocity_m_s"`
+	PressureHPA        float64 `json:"pressure_hpa"`
+	PressureKPA        float64 `json:"pressure_kpa"`
+	TemperatureCelsius float64 `json:"temperature_celsius"`
 }
 
 type CommandType string

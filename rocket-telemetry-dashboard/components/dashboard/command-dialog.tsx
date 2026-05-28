@@ -155,9 +155,10 @@ function CommandSection({ title, children }: { title: string; children: ReactNod
 
 interface CommandDialogProps {
   className?: string
+  compact?: boolean
 }
 
-export function CommandDialog({ className }: CommandDialogProps) {
+export function CommandDialog({ className, compact = false }: CommandDialogProps) {
   const apiUrl = useMemo(() => getTelemetryApiUrl(), [])
   const isSimulated = useMemo(() => getTelemetryMode() === 'simulated', [])
   const commandTarget = isSimulated ? 'Simulated command TX (no backend request)' : `${apiUrl}/command`
@@ -253,9 +254,15 @@ export function CommandDialog({ className }: CommandDialogProps) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className={className}>
+        <Button
+          variant="outline"
+          size={compact ? 'icon' : 'sm'}
+          className={className}
+          title="Commands"
+          aria-label="Commands"
+        >
           <Terminal className="w-4 h-4" />
-          Commands
+          {!compact && 'Commands'}
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-2xl z-50">

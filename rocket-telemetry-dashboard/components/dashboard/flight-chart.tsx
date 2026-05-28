@@ -61,7 +61,7 @@ function FlightChartComponent({ data }: FlightChartProps) {
             formatter={(value: number, name: string) => {
               if (name === 'altitude') return [`${(value * 1000).toFixed(0)} m`, 'Altitude']
               if (name === 'velocity') return [`${(value * 100).toFixed(0)} m/s`, 'Velocity']
-              if (name === 'acceleration') return [`${value.toFixed(0)}`, 'ADXL Y']
+              if (name === 'acceleration') return [`${value.toFixed(2)} g`, 'ADXL |a|']
               return [value, name]
             }}
             labelFormatter={(label) => `T+ ${label}s`}
@@ -71,7 +71,7 @@ function FlightChartComponent({ data }: FlightChartProps) {
             formatter={(value) => {
               if (value === 'altitude') return 'Altitude (km)'
               if (value === 'velocity') return 'Velocity (×100 m/s)'
-              if (value === 'acceleration') return 'ADXL Y'
+              if (value === 'acceleration') return 'ADXL |a|'
               return value
             }}
           />

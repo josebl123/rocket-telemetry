@@ -1,12 +1,12 @@
 # communication-module-safe
 
-`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device, parses the current fixed-width flight packet, stores the latest valid telemetry frame, streams updates to clients, and can write commands back to the serial link when explicitly enabled.
+`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device, parses the current binary flight packet, stores the latest valid telemetry frame, streams updates to clients, and can write commands back to the serial link when explicitly enabled.
 
 ## Responsibilities
 
 - Open and read a configured serial device.
-- Split telemetry by newline.
-- Parse 16 fixed-width ASCII integer fields.
+- Synchronize on the binary telemetry header `5A A5`.
+- Parse 137-byte little-endian telemetry payloads.
 - Reject malformed packets without overwriting the last good telemetry.
 - Optionally forward rocket GPS position to another USB serial tracker port.
 - Broadcast live telemetry over WebSocket and SSE.
@@ -141,40 +141,62 @@ Flags and environment variables are equivalent.
 | `-allowed-origins` | `KMC_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173` | allowed CORS/WebSocket origins |
 | `-telemetry-stale-after` | `KMC_TELEMETRY_STALE_AFTER` | `4s` | age after which telemetry is marked stale |
 | `-serial-read-timeout` | `KMC_SERIAL_READ_TIMEOUT` | `1s` | serial read timeout |
-| `-max-frame-bytes` | `KMC_MAX_FRAME_BYTES` | `256` | oversized-frame drop threshold |
 | `-raw-log-dir` | `KMC_RAW_LOG_DIR` | empty | optional raw RX/TX log directory |
 | `-write-timeout` | `KMC_WRITE_TIMEOUT` | `5s` | HTTP/WebSocket write timeout |
 
 ## Telemetry Protocol
 
-The RX packet is a newline-terminated fixed-width ASCII frame:
+The RX packet is a binary frame:
 
-- 16 integer fields
-- 6 characters per field
-- 96 bytes after trimming `\r\n`
-- 97 bytes on the wire when terminated with `\n`
-- fields are space-padded, right-justified integers, matching `snprintf("%6d", value)`
+- Header on the wire: `5A A5`.
+- Payload after the header: `137` bytes.
+- Total wire frame: `139` bytes.
+- Multi-byte values are little-endian.
+- Float values are IEEE-754 `float32`.
+- Structs are packed, no padding.
+- CRC16 is parsed and exposed, but not validated until the CRC variant is confirmed.
 
-Field order and parsed JSON:
+Payload layout and parsed JSON:
 
-| # | Raw field | JSON output | Conversion |
-|---|---|---|---|
-| 1 | mission time `HMMSS` | `mission_time_hmmss`, `mission_time_seconds` | parsed to seconds |
-| 2 | packet number | `packet_number` | raw integer |
-| 3 | FSM state | `fsm_state` | raw integer |
-| 4 | battery percent | `battery_percent` | raw integer |
-| 5 | ADXL Y | `adxl_y` | raw integer, unit not confirmed |
-| 6 | IIM Y | `iim_y` | raw integer, unit not confirmed |
-| 7 | roll x10 | `roll_degrees`, `raw_roll_tenths` | divided by 10 |
-| 8 | pitch x10 | `pitch_degrees`, `raw_pitch_tenths` | divided by 10 |
-| 9 | velocity cm/s | `velocity_cm_s`, `velocity_m_s` | divided by 100 |
-| 10 | barometric altitude cm | `baro_altitude_cm`, `baro_altitude_m` | divided by 100 |
-| 11 | GNSS latitude `DDMMSS` | `gnss_latitude` | north, decimal degrees |
-| 12 | GNSS longitude `DDMMSS` | `gnss_longitude` | west, negative decimal degrees |
-| 13 | GNSS altitude m | `gnss_altitude_m` | raw integer |
-| 14 | satellites | `satellites` | raw integer |
-| 15 | pressure hPa | `pressure_hpa`, `pressure_kpa` | divided by 10 for kPa |
-| 16 | temperature | `temperature_celsius` | interpreted as Celsius |
+| Offset | Size | Type | JSON output | Conversion |
+|---|---:|---|---|---|
+| 0 | 8 | `uint64` | `timestamp_us`, `mission_time_seconds` | seconds = `/ 1e6` |
+| 8 | 4 | `uint32` | `frame_number`, `packet_number` | raw |
+| 12 | 8 | `uint64` | `imu_timestamp_us` | raw |
+| 20 | 4 | `float32` | `imu_accel_x_g` | raw g |
+| 24 | 4 | `float32` | `imu_accel_y_g` | raw g |
+| 28 | 4 | `float32` | `imu_accel_z_g` | raw g |
+| 32 | 4 | `float32` | `imu_gyro_x_dps` | deg/s |
+| 36 | 4 | `float32` | `imu_gyro_y_dps` | deg/s |
+| 40 | 4 | `float32` | `imu_gyro_z_dps` | deg/s |
+| 44 | 4 | `float32` | `imu_temp1_c` | diagnostic |
+| 48 | 4 | `float32` | `imu_temp2_c` | diagnostic |
+| 52 | 4 | `uint32` | `imu_error_count` | raw |
+| 56 | 4 | `float32` | `adxl_x_g` | raw g |
+| 60 | 4 | `float32` | `adxl_y_g` | raw g |
+| 64 | 4 | `float32` | `adxl_z_g` | raw g |
+| 68 | 4 | `float32` | `baro_pressure_mbar`, `pressure_hpa`, `pressure_kpa` | kPa = `/ 10` |
+| 72 | 4 | `float32` | `baro_temperature_c`, `temperature_celsius` | primary temperature |
+| 76 | 4 | `float32` | `baro_altitude_m` | shown as Baro Altitude |
+| 80 | 2 | `uint16` | `battery_mv`, `battery_v` | volts = `/ 1000` |
+| 82 | 4 | `uint32` | `gnss_itow_ms` | raw |
+| 86 | 4 | `int32` | `gnss_longitude` | deg = `/ 1e7` |
+| 90 | 4 | `int32` | `gnss_latitude` | deg = `/ 1e7` |
+| 94 | 4 | `int32` | `gnss_height_m` | meters = `/ 1000` |
+| 98 | 4 | `int32` | `gnss_hmsl_m`, `gnss_altitude_m` | meters = `/ 1000` |
+| 102 | 4 | `int32` | `gnss_vel_n_m_s` | m/s = `/ 1000` |
+| 106 | 4 | `int32` | `gnss_vel_e_m_s` | m/s = `/ 1000` |
+| 110 | 4 | `int32` | `gnss_vel_d_m_s` | m/s = `/ 1000` |
+| 114 | 4 | `int32` | `gnss_ground_speed_m_s`, `velocity_m_s` | m/s = `/ 1000` |
+| 118 | 4 | `uint32` | `gnss_h_acc_m` | meters = `/ 1000` |
+| 122 | 4 | `uint32` | `gnss_v_acc_m` | meters = `/ 1000` |
+| 126 | 4 | `uint32` | `gnss_s_acc_m_s` | m/s = `/ 1000` |
+| 130 | 1 | `uint8` | `gnss_fix_type` | raw |
+| 131 | 1 | `uint8` | `satellites` | raw |
+| 132 | 1 | `uint8` | `gnss_flags` | exposed, ignored by UI |
+| 133 | 1 | `uint8` | `gnss_reserved` | raw |
+| 134 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
+| 135 | 2 | `uint16` | `crc16` | parsed, not validated yet |
 
 Example parsed response shape:
 
@@ -182,28 +204,25 @@ Example parsed response shape:
 {
   "received_at": "2026-05-06T12:00:00Z",
   "connection_status": "OK",
-  "mission_time_hmmss": 12345,
-  "mission_time_seconds": 5025,
-  "packet_number": 7,
-  "fsm_state": 3,
-  "battery_percent": 88,
-  "adxl_y": -12,
-  "iim_y": 34,
-  "roll_degrees": -12.3,
-  "pitch_degrees": 45.6,
-  "velocity_cm_s": 1234,
-  "velocity_m_s": 12.34,
-  "baro_altitude_cm": 98765,
-  "baro_altitude_m": 987.65,
-  "gnss_latitude": 28.7561111111,
-  "gnss_longitude": -80.3958333333,
-  "gnss_altitude_m": 123,
-  "satellites": 9,
-  "pressure_hpa": 1013,
-  "pressure_kpa": 101.3,
-  "temperature_celsius": 24,
-  "raw_roll_tenths": -123,
-  "raw_pitch_tenths": 456
+  "timestamp_us": 12345678,
+  "mission_time_seconds": 12.345678,
+  "frame_number": 42,
+  "packet_number": 42,
+  "imu_accel_x_g": 0.1,
+  "imu_gyro_x_dps": 1.5,
+  "adxl_magnitude_g": 12.27,
+  "baro_pressure_mbar": 1001.5,
+  "baro_temperature_c": 23.75,
+  "baro_altitude_m": 148.5,
+  "battery_mv": 7420,
+  "battery_v": 7.42,
+  "gnss_latitude": -34.603722,
+  "gnss_longitude": -58.381592,
+  "gnss_hmsl_m": 98.75,
+  "gnss_ground_speed_m_s": 2.459,
+  "gnss_fix_type": 3,
+  "satellites": 12,
+  "crc16": 48879
 }
 ```
 
@@ -224,10 +243,10 @@ P,-34.6037220,-58.3815920,25.00,28.7561111,-80.3958333,123.00,;
 Current mapping:
 
 - `xa,ya,za`: configured antenna/computer position from `-tracker-antenna-x`, `-tracker-antenna-y`, `-tracker-antenna-z`.
-- `xr,yr,zr`: rocket GNSS position from telemetry: `gnss_latitude`, `gnss_longitude`, `gnss_altitude_m`.
+- `xr,yr,zr`: rocket GNSS position from telemetry: `gnss_latitude`, `gnss_longitude`, `gnss_hmsl_m`.
 - `;`: explicit end-of-payload marker before the newline.
 
-This means `x=latitude`, `y=longitude`, and `z=altitude_m` for now. If the tracker later expects local Cartesian meters or ECEF coordinates, add that conversion before formatting the tracker packet.
+This means `x=latitude`, `y=longitude`, and `z=gnss_hmsl_m` for now. If the tracker later expects local Cartesian meters or ECEF coordinates, add that conversion before formatting the tracker packet.
 
 ## HTTP API
 
@@ -276,7 +295,7 @@ Supported command types are defined in `internal/model/model.go`.
 
 ## Raw Logs
 
-Pass `-raw-log-dir ./serial-logs` to write raw RX/TX lines to timestamped log files. Logging failures do not prevent startup.
+Pass `-raw-log-dir ./serial-logs` to write raw RX/TX lines to timestamped log files. Binary frames are written as uppercase hex bytes. Logging failures do not prevent startup.
 
 ## Verification
 

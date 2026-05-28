@@ -52,12 +52,20 @@ func NewDevice(port Port, logger *log.Logger, rawLogger io.Writer) *Device {
 	}
 }
 
-func (device *Device) ReadLoop(ctx context.Context, maxFrameBytes int, onFrame func(frame string, receivedAt time.Time)) error {
-	if maxFrameBytes < 1 {
-		maxFrameBytes = 256
+func (device *Device) ReadBinaryFrameLoop(
+	ctx context.Context,
+	header []byte,
+	payloadBytes int,
+	onFrame func(payload []byte, rawFrame []byte, receivedAt time.Time),
+) error {
+	if len(header) == 0 {
+		return fmt.Errorf("binary frame header is required")
+	}
+	if payloadBytes < 1 {
+		return fmt.Errorf("payloadBytes must be positive")
 	}
 
-	buf := make([]byte, 0, maxFrameBytes)
+	matched := 0
 	one := make([]byte, 1)
 
 	for {
@@ -67,9 +75,7 @@ func (device *Device) ReadLoop(ctx context.Context, maxFrameBytes int, onFrame f
 		default:
 		}
 
-		device.portMu.Lock()
-		n, err := device.port.Read(one)
-		device.portMu.Unlock()
+		n, err := device.read(one)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				continue
@@ -81,25 +87,31 @@ func (device *Device) ReadLoop(ctx context.Context, maxFrameBytes int, onFrame f
 		}
 
 		b := one[0]
-		switch b {
-		case 0, '\r':
-			continue
-		case '\n':
-			if len(buf) == 0 {
+		if b == header[matched] {
+			matched++
+			if matched < len(header) {
 				continue
 			}
-			frame := string(buf)
+
+			payload := make([]byte, payloadBytes)
+			if err := device.readFull(ctx, payload); err != nil {
+				return err
+			}
+
+			rawFrame := make([]byte, 0, len(header)+len(payload))
+			rawFrame = append(rawFrame, header...)
+			rawFrame = append(rawFrame, payload...)
 			receivedAt := time.Now().UTC()
-			device.logRaw("RX", frame, receivedAt)
-			onFrame(frame, receivedAt)
-			buf = buf[:0]
-		default:
-			if len(buf) >= maxFrameBytes {
-				device.logger.Printf("dropping oversized frame with %d bytes", len(buf))
-				buf = buf[:0]
-				continue
-			}
-			buf = append(buf, b)
+			device.logRawBytes("RX", rawFrame, receivedAt)
+			onFrame(payload, rawFrame, receivedAt)
+			matched = 0
+			continue
+		}
+
+		if b == header[0] {
+			matched = 1
+		} else {
+			matched = 0
 		}
 	}
 }
@@ -115,7 +127,37 @@ func (device *Device) WriteCommand(payload []byte) error {
 	if written != len(payload) {
 		return io.ErrShortWrite
 	}
-	device.logRaw("TX", string(payload), time.Now().UTC())
+	device.logRawBytes("TX", payload, time.Now().UTC())
+	return nil
+}
+
+func (device *Device) read(buf []byte) (int, error) {
+	device.portMu.Lock()
+	defer device.portMu.Unlock()
+	return device.port.Read(buf)
+}
+
+func (device *Device) readFull(ctx context.Context, buf []byte) error {
+	offset := 0
+	for offset < len(buf) {
+		select {
+		case <-ctx.Done():
+			return context.Canceled
+		default:
+		}
+
+		n, err := device.read(buf[offset:])
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				continue
+			}
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		offset += n
+	}
 	return nil
 }
 
@@ -126,4 +168,24 @@ func (device *Device) logRaw(direction string, payload string, at time.Time) {
 	device.rawLogMu.Lock()
 	defer device.rawLogMu.Unlock()
 	_, _ = fmt.Fprintf(device.rawLogger, "%s %s %s\n", at.Format(time.RFC3339Nano), direction, payload)
+}
+
+func (device *Device) logRawBytes(direction string, payload []byte, at time.Time) {
+	device.logRaw(direction, FormatBytes(payload), at)
+}
+
+func FormatBytes(payload []byte) string {
+	if len(payload) == 0 {
+		return ""
+	}
+
+	out := make([]byte, 0, len(payload)*3-1)
+	const hex = "0123456789ABCDEF"
+	for i, b := range payload {
+		if i > 0 {
+			out = append(out, ' ')
+		}
+		out = append(out, hex[b>>4], hex[b&0x0F])
+	}
+	return string(out)
 }
