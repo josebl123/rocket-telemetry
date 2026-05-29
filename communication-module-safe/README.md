@@ -15,12 +15,26 @@
 - Track telemetry freshness and transport/parser errors.
 - Optionally log raw RX/TX serial traffic.
 
+## Prerequisites
+
+- Go 1.21.1 or newer.
+- A USB serial telemetry source connected to the computer.
+- Optional: a second USB serial device if tracker forwarding is enabled.
+
 ## Run
+
+From this directory:
 
 ```bash
 go run ./cmd/communication-module-safe \
   -serial-port /dev/ttyUSB0 \
   -listen :8080
+```
+
+Then check health from another terminal:
+
+```bash
+curl http://localhost:8080/healthz
 ```
 
 Run with command TX enabled:
@@ -31,6 +45,20 @@ go run ./cmd/communication-module-safe \
   -commands-enabled \
   -listen :8080
 ```
+
+Run with tracker forwarding enabled:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -serial-port /dev/ttyUSB0 \
+  -tracker-serial-port /dev/ttyUSB1 \
+  -tracker-antenna-x -34.603722 \
+  -tracker-antenna-y -58.381592 \
+  -tracker-antenna-z 25 \
+  -listen :8080
+```
+
+Command TX is disabled by default. Tracker forwarding is disabled unless `-tracker-serial-port` is set.
 
 ## Ports By Operating System
 
@@ -75,18 +103,6 @@ Run:
 ```bash
 go run ./cmd/communication-module-safe \
   -serial-port /dev/ttyUSB0 \
-  -listen :8080
-```
-
-Run with tracker forwarding:
-
-```bash
-go run ./cmd/communication-module-safe \
-  -serial-port /dev/ttyUSB0 \
-  -tracker-serial-port /dev/ttyUSB1 \
-  -tracker-antenna-x -34.603722 \
-  -tracker-antenna-y -58.381592 \
-  -tracker-antenna-z 25 \
   -listen :8080
 ```
 
@@ -292,9 +308,26 @@ Supported command types are defined in `internal/model/model.go`.
 - If no valid telemetry arrives within `-telemetry-stale-after`, the latest published telemetry is marked with a `connection_status` like `STALE: last telemetry 4.0s ago`.
 - Transport errors are also recorded in health output.
 
+Useful checks:
+
+```bash
+curl http://localhost:8080/healthz
+curl http://localhost:8080/telemetry/latest
+```
+
 ## Raw Logs
 
 Pass `-raw-log-dir ./serial-logs` to write raw RX/TX lines to timestamped log files. Binary frames are written as uppercase hex bytes. Logging failures do not prevent startup.
+
+## Troubleshooting
+
+- `-serial-port is required`: pass a live USB serial device path or set `KMC_SERIAL_PORT`.
+- `unexpected telemetry payload length`: the firmware and backend disagree on frame size. The backend currently expects `136` payload bytes after `5A A5`.
+- `crc16 mismatch`: bytes arrived, but the CRC-16/CCITT-FALSE check failed. Check framing, baud rate, and firmware CRC settings.
+- Permission denied on Linux: add your user to the serial group, commonly `dialout`, then log out/in.
+- macOS `no matches found`: no matching USB serial device is connected, or it is exposed as a `/dev/cu.*` path.
+- Commands return `403`: restart the backend with `-commands-enabled` only when serial TX is intentionally allowed.
+- Tracker port fails to open: make sure `-tracker-serial-port` is different from `-serial-port` and no other app has it open.
 
 ## Verification
 

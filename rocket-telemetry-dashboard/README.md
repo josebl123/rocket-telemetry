@@ -7,6 +7,12 @@
 - Live mode: reads `GET /telemetry/latest` and `ws://.../telemetry` from `communication-module-safe`.
 - Simulated mode: generates telemetry in the browser using the same normalized frontend data path.
 
+## Prerequisites
+
+- Node.js 20 or newer.
+- npm.
+- For live mode only: the Go backend running and reachable from the browser.
+
 ## Quick Start
 
 Install dependencies:
@@ -19,6 +25,12 @@ Run with generated telemetry:
 
 ```bash
 npm run dev:simulated
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:NEXT_PUBLIC_TELEMETRY_MODE="simulated"; npm run dev
 ```
 
 Run against the live backend:
@@ -44,6 +56,12 @@ The dashboard defaults to:
 
 - HTTP: `http://localhost:8080/telemetry/latest`
 - WebSocket: `ws://localhost:8080/telemetry`
+
+Check backend health before debugging the frontend:
+
+```bash
+curl http://localhost:8080/healthz
+```
 
 Serial device examples for the backend:
 
@@ -82,6 +100,20 @@ Windows PowerShell:
 
 ```powershell
 $env:NEXT_PUBLIC_TELEMETRY_API_URL="http://192.168.1.50:8080"; npm run dev
+```
+
+For repeated local runs, create `.env.local` in this directory:
+
+```dotenv
+NEXT_PUBLIC_TELEMETRY_API_URL=http://localhost:8080
+NEXT_PUBLIC_TELEMETRY_MODE=live
+NEXT_PUBLIC_COMMANDS_ENABLED=false
+```
+
+Switch `.env.local` to simulated mode when no hardware/backend is available:
+
+```dotenv
+NEXT_PUBLIC_TELEMETRY_MODE=simulated
 ```
 
 ## Scripts
@@ -134,6 +166,10 @@ Known telemetry gaps:
 
 Simulated mode generates realistic-enough packet-shaped data for layout and interaction work. It exercises the same normalization and dashboard components as live mode, but it does not validate backend serial parsing.
 
+Generated fields include barometric altitude, ground speed, IMU acceleration, IMU gyro X/Y/Z, ADXL acceleration, pressure, barometric temperature, battery voltage, GNSS position, GNSS fix/accuracy, satellites, freshness, and a placeholder `crc16`.
+
+Simulated telemetry never contacts the backend. Commands in simulated mode are local UI simulations when `NEXT_PUBLIC_COMMANDS_ENABLED=true`.
+
 ## Command Console
 
 The command console is hidden by default.
@@ -175,6 +211,13 @@ Type-only check:
 ```bash
 ./node_modules/.bin/tsc --noEmit --incremental false
 ```
+
+## Troubleshooting
+
+- No data in live mode: confirm the backend is running and `curl http://localhost:8080/healthz` works.
+- Browser console shows WebSocket/CORS errors: set `NEXT_PUBLIC_TELEMETRY_API_URL` to the backend address and start the backend with `-allowed-origins http://<dashboard-ip>:3000` for remote dashboards.
+- Commands button is hidden: live mode requires backend `commands_enabled: true`; simulated mode requires `NEXT_PUBLIC_COMMANDS_ENABLED=true`.
+- No USB hardware available: run `npm run dev:simulated` on macOS/Linux or set `NEXT_PUBLIC_TELEMETRY_MODE=simulated` before `npm run dev`.
 
 ## v0 Note
 

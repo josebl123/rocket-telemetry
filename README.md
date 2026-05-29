@@ -13,6 +13,13 @@ Rocket Telemetry is a two-part stack for receiving rocket telemetry over USB ser
 └── rocket-telemetry-dashboard/  Next.js operations dashboard
 ```
 
+## Prerequisites
+
+- Go 1.21.1 or newer for the backend.
+- Node.js 20 or newer and npm for the frontend.
+- A USB serial telemetry source for live mode. No hardware is needed for simulated mode.
+- Optional: a second USB serial device for tracker forwarding.
+
 ## Data Flow
 
 ```text
@@ -44,7 +51,7 @@ rocket-telemetry-dashboard
 
 ### Simulated Dashboard
 
-Use this when you want to inspect the UI without USB hardware or the backend.
+Use this when you want to inspect the UI without USB hardware or the backend. This is the fastest way to check layout, charts, map, 3D model, pause/reset controls, and command UI behavior in simulated mode.
 
 ```bash
 cd rocket-telemetry-dashboard
@@ -54,15 +61,36 @@ npm run dev:simulated
 
 Open `http://localhost:3000`.
 
+On Windows PowerShell, use the explicit environment-variable form instead of `npm run dev:simulated`:
+
+```powershell
+cd rocket-telemetry-dashboard
+npm install
+$env:NEXT_PUBLIC_TELEMETRY_MODE="simulated"; npm run dev
+```
+
 ### Live Stack
 
-Terminal 1:
+Run this when telemetry bytes are arriving from the flight hardware over USB.
+
+1. Find the telemetry serial port for your OS in [Ports By Operating System](#ports-by-operating-system).
+2. Start the backend in one terminal.
+3. Start the frontend in another terminal.
+4. Open the dashboard in the browser.
+
+Terminal 1, backend:
 
 ```bash
 cd communication-module-safe
 go run ./cmd/communication-module-safe \
   -serial-port /dev/ttyUSB0 \
   -listen :8080
+```
+
+Check that the backend is alive:
+
+```bash
+curl http://localhost:8080/healthz
 ```
 
 Enable command TX only when you intentionally want the dashboard/backend to write commands back to the flight serial device:
@@ -86,7 +114,7 @@ go run ./cmd/communication-module-safe \
   -listen :8080
 ```
 
-Terminal 2:
+Terminal 2, frontend:
 
 ```bash
 cd rocket-telemetry-dashboard
@@ -95,6 +123,12 @@ npm run dev
 ```
 
 Open `http://localhost:3000`.
+
+If the frontend and backend are on different machines, start the frontend with:
+
+```bash
+NEXT_PUBLIC_TELEMETRY_API_URL=http://<backend-ip>:8080 npm run dev
+```
 
 ## Ports By Operating System
 
@@ -320,6 +354,13 @@ cd communication-module-safe
 go test ./...
 ```
 
+If your Go cache is outside the writable workspace in a sandboxed environment, use:
+
+```bash
+cd communication-module-safe
+GOCACHE=/private/tmp/go-build-cache go test ./...
+```
+
 Decoded CSV fixtures can be replayed through the backend parser with:
 
 ```bash
@@ -340,6 +381,14 @@ For type-only frontend validation:
 cd rocket-telemetry-dashboard
 ./node_modules/.bin/tsc --noEmit --incremental false
 ```
+
+## Troubleshooting
+
+- `-serial-port is required`: live backend mode always needs a USB serial device. Use the simulated dashboard when no hardware is connected.
+- `no matches found: /dev/tty.usb*` on macOS: no matching device is connected, or the device uses a `/dev/cu.*` name instead.
+- Permission denied on Linux serial ports: add your user to `dialout`, `uucp`, or the distro-specific serial group, then log out/in.
+- Dashboard shows no live data: confirm `curl http://localhost:8080/healthz`, check that the backend serial port is correct, and make sure `NEXT_PUBLIC_TELEMETRY_API_URL` points to the backend.
+- Commands button is hidden: this is expected unless the backend is started with `-commands-enabled`, or simulated mode is started with `NEXT_PUBLIC_COMMANDS_ENABLED=true`.
 
 ## Module Docs
 
