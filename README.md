@@ -21,7 +21,7 @@ USB serial telemetry source
         v
 communication-module-safe
   - reads binary frames with `5A A5` header
-  - parses 137-byte little-endian telemetry payloads
+  - parses 136-byte little-endian telemetry payloads
   - stores latest valid telemetry
   - optionally forwards GPS position to a tracker serial port
   - broadcasts WebSocket/SSE updates
@@ -188,11 +188,11 @@ Close any other serial monitor before starting the backend.
 The backend expects a binary packet:
 
 - `2` byte header on the wire: `5A A5`.
-- `137` byte payload after the header.
-- `139` total bytes per frame on the wire.
+- `136` byte payload after the header.
+- `138` total bytes per frame on the wire.
 - Payload fields are little-endian.
 - `float32` values are IEEE-754.
-- CRC16 is parsed and exposed as `crc16`, but not validated until the exact CRC variant is confirmed.
+- CRC16 is validated as CRC-16/CCITT-FALSE over the payload bytes before `crc16`, then exposed as `crc16`.
 
 Payload layout:
 
@@ -232,9 +232,8 @@ Payload layout:
 | 130 | 1 | `uint8` | `gnss_fix_type` | raw |
 | 131 | 1 | `uint8` | `satellites` | raw |
 | 132 | 1 | `uint8` | `gnss_flags` | exposed, ignored by UI |
-| 133 | 1 | `uint8` | `gnss_reserved` | raw |
-| 134 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
-| 135 | 2 | `uint16` | `crc16` | parsed, not validated yet |
+| 133 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
+| 134 | 2 | `uint16` | `crc16` | CRC-16/CCITT-FALSE |
 
 The dashboard estimates pitch and roll from gyro data for the 3D model. Yaw is fixed at `0`.
 
@@ -319,6 +318,13 @@ Backend:
 ```bash
 cd communication-module-safe
 go test ./...
+```
+
+Decoded CSV fixtures can be replayed through the backend parser with:
+
+```bash
+cd communication-module-safe
+TELEMETRY_LOG_CSV=/path/to/log.csv go test ./internal/protocol -run TestParseTelemetryFrameWithCSVFixture -count=1
 ```
 
 Frontend:

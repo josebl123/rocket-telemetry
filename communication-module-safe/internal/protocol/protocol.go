@@ -11,11 +11,20 @@ import (
 
 var TelemetryHeader = []byte{0x5A, 0xA5}
 
-const TelemetryPayloadBytes = 137
+const (
+	TelemetryPayloadBytes = 136
+	telemetryCRCOffset    = TelemetryPayloadBytes - 2
+)
 
 func ParseTelemetryFrame(frame []byte, receivedAt time.Time) (model.Telemetry, error) {
 	if len(frame) != TelemetryPayloadBytes {
 		return model.Telemetry{}, fmt.Errorf("unexpected telemetry payload length %d, want %d", len(frame), TelemetryPayloadBytes)
+	}
+
+	crc16 := binary.LittleEndian.Uint16(frame[telemetryCRCOffset:TelemetryPayloadBytes])
+	calculatedCRC16 := CRC16CCITTFalse(frame[:telemetryCRCOffset])
+	if crc16 != calculatedCRC16 {
+		return model.Telemetry{}, fmt.Errorf("crc16 mismatch: got 0x%04X, want 0x%04X", crc16, calculatedCRC16)
 	}
 
 	timestampUS := binary.LittleEndian.Uint64(frame[0:8])
@@ -57,9 +66,7 @@ func ParseTelemetryFrame(frame []byte, receivedAt time.Time) (model.Telemetry, e
 	gnssFixType := frame[130]
 	gnssNumSV := frame[131]
 	gnssFlags := frame[132]
-	gnssReserved := frame[133]
-	freshness := frame[134]
-	crc16 := binary.LittleEndian.Uint16(frame[135:137])
+	freshness := frame[133]
 
 	floatFields := map[string]float64{
 		"imu.accel_x_g":      imuAccelXG,
@@ -163,7 +170,6 @@ func ParseTelemetryFrame(frame []byte, receivedAt time.Time) (model.Telemetry, e
 		GNSSFixType:        gnssFixType,
 		Satellites:         int(gnssNumSV),
 		GNSSFlags:          gnssFlags,
-		GNSSReserved:       gnssReserved,
 		Freshness:          freshness,
 		CRC16:              crc16,
 		VelocityMS:         gnssGroundSpeedMS,
@@ -183,4 +189,19 @@ func isFinite(value float64) bool {
 
 func magnitude(x, y, z float64) float64 {
 	return math.Sqrt(x*x + y*y + z*z)
+}
+
+func CRC16CCITTFalse(data []byte) uint16 {
+	var crc uint16 = 0xFFFF
+	for _, value := range data {
+		crc ^= uint16(value) << 8
+		for i := 0; i < 8; i++ {
+			if crc&0x8000 != 0 {
+				crc = (crc << 1) ^ 0x1021
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	return crc
 }

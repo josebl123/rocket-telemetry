@@ -80,7 +80,6 @@ type Telemetry struct {
 	GNSSFixType        uint8   `json:"gnss_fix_type"`
 	Satellites         int     `json:"satellites"`
 	GNSSFlags          uint8   `json:"gnss_flags"`
-	GNSSReserved       uint8   `json:"gnss_reserved"`
 
 	Freshness uint8  `json:"freshness"`
 	CRC16     uint16 `json:"crc16"`

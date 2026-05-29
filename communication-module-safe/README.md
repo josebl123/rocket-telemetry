@@ -6,7 +6,7 @@
 
 - Open and read a configured serial device.
 - Synchronize on the binary telemetry header `5A A5`.
-- Parse 137-byte little-endian telemetry payloads.
+- Parse 136-byte little-endian telemetry payloads.
 - Reject malformed packets without overwriting the last good telemetry.
 - Optionally forward rocket GPS position to another USB serial tracker port.
 - Broadcast live telemetry over WebSocket and SSE.
@@ -149,12 +149,12 @@ Flags and environment variables are equivalent.
 The RX packet is a binary frame:
 
 - Header on the wire: `5A A5`.
-- Payload after the header: `137` bytes.
-- Total wire frame: `139` bytes.
+- Payload after the header: `136` bytes.
+- Total wire frame: `138` bytes.
 - Multi-byte values are little-endian.
 - Float values are IEEE-754 `float32`.
 - Structs are packed, no padding.
-- CRC16 is parsed and exposed, but not validated until the CRC variant is confirmed.
+- CRC16 is validated as CRC-16/CCITT-FALSE over the payload bytes before `crc16`, then exposed.
 
 Payload layout and parsed JSON:
 
@@ -194,9 +194,8 @@ Payload layout and parsed JSON:
 | 130 | 1 | `uint8` | `gnss_fix_type` | raw |
 | 131 | 1 | `uint8` | `satellites` | raw |
 | 132 | 1 | `uint8` | `gnss_flags` | exposed, ignored by UI |
-| 133 | 1 | `uint8` | `gnss_reserved` | raw |
-| 134 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
-| 135 | 2 | `uint16` | `crc16` | parsed, not validated yet |
+| 133 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
+| 134 | 2 | `uint16` | `crc16` | CRC-16/CCITT-FALSE |
 
 Example parsed response shape:
 
@@ -301,6 +300,12 @@ Pass `-raw-log-dir ./serial-logs` to write raw RX/TX lines to timestamped log fi
 
 ```bash
 go test ./...
+```
+
+To replay a decoded CSV fixture through the binary parser, set `TELEMETRY_LOG_CSV`:
+
+```bash
+TELEMETRY_LOG_CSV=/path/to/log.csv go test ./internal/protocol -run TestParseTelemetryFrameWithCSVFixture -count=1
 ```
 
 If your Go cache is outside the writable workspace in a sandboxed environment, use:
