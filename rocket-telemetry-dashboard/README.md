@@ -148,7 +148,6 @@ Direct backend fields displayed:
 
 - mission time
 - battery voltage
-- ADXL magnitude
 - IMU gyro X/Y/Z
 - ground speed
 - Baro Altitude
@@ -163,16 +162,17 @@ The compact `Telemetry Data` panel intentionally shows only Baro Altitude, verti
 
 Frontend-derived fields:
 
-- vertical velocity: computed from barometric altitude over mission time
+- ADXL magnitude: computed from ADXL X/Y/Z and smoothed for display
+- vertical velocity: computed from barometric altitude over a 0.5 s mission-time window
 - Mach: computed as `gnss_ground_speed_m_s / 343`
 - flight path: accumulated GNSS positions
-- estimated pitch/roll: integrated from IMU gyro for the 3D model
+- 3D attitude: integrated from IMU gyro X/Y/Z into a quaternion
 - link state: based on backend/WebSocket connection and backend `connection_status`
 
 Known telemetry gaps:
 
-- The payload does not include absolute yaw, so the 3D model keeps `yaw = 0`.
-- Pitch/roll are visual estimates from gyro data, not flight-critical attitude.
+- The payload does not include absolute attitude, so the 3D model estimate can drift over time.
+- The 3D attitude is visual only; it is not flight-critical attitude.
 - Battery is shown as voltage because pack chemistry/cell count thresholds are not configured yet.
 - IMU temp fields are received but not emphasized; barometric temperature is the primary displayed temperature.
 

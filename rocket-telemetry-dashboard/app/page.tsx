@@ -91,6 +91,7 @@ export default function Dashboard() {
                   label="Velocity"
                   secondaryValue={telemetry.mach}
                   secondaryLabel="Mach"
+                  secondaryDerived
                   size={120}
                 />
                 <SpeedDial
@@ -98,6 +99,7 @@ export default function Dashboard() {
                   maxValue={30}
                   unit="g"
                   label="ADXL |a|"
+                  derived
                   size={120}
                 />
               </div>
@@ -129,7 +131,7 @@ export default function Dashboard() {
         </div>
 
         {/* Right Column: Vehicle Attitude with 3D Rocket */}
-        <DataPanel title="Vehicle Attitude" className="col-span-3 row-span-6">
+        <DataPanel title="Vehicle Attitude" className="col-span-3 row-span-6" derived>
           <div className="h-full flex flex-col">
             <AttitudeDisplay
               gyroX={telemetry.imuGyroX}
@@ -138,9 +140,7 @@ export default function Dashboard() {
             />
             <div className="flex-1 min-h-0">
               <RocketModel
-                pitch={telemetry.pitch}
-                yaw={telemetry.yaw}
-                roll={telemetry.roll}
+                attitudeQuaternion={telemetry.attitudeQuaternion}
               />
             </div>
           </div>

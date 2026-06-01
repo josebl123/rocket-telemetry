@@ -4,11 +4,10 @@ import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, useGLTF } from '@react-three/drei'
 import { Suspense, useMemo, useRef, memo } from 'react'
 import * as THREE from 'three'
+import type { AttitudeQuaternion } from '@/hooks/use-telemetry'
 
 interface RocketMeshProps {
-  pitch: number
-  yaw: number
-  roll: number
+  attitudeQuaternion: AttitudeQuaternion
 }
 
 const ROCKET_MODEL_PATH = '/models/reducido.glb'
@@ -69,36 +68,18 @@ function ImportedRocketModel() {
   )
 }
 
-function RocketMesh({ pitch, yaw, roll }: RocketMeshProps) {
+function RocketMesh({ attitudeQuaternion }: RocketMeshProps) {
   const groupRef = useRef<THREE.Group>(null)
-  const targetRotation = useRef({ x: 0, y: 0, z: 0 })
+  const targetQuaternion = useRef(new THREE.Quaternion())
   
-  // Convert degrees to radians and set target rotation
-  targetRotation.current = {
-    x: THREE.MathUtils.degToRad(pitch - 90), // Pitch (nose up/down)
-    y: THREE.MathUtils.degToRad(yaw), // Yaw (left/right)
-    z: THREE.MathUtils.degToRad(roll), // Roll
-  }
+  targetQuaternion.current
+    .set(...attitudeQuaternion)
+    .normalize()
   
   useFrame(() => {
     if (!groupRef.current) return
     
-    // Smooth interpolation
-    groupRef.current.rotation.x = THREE.MathUtils.lerp(
-      groupRef.current.rotation.x,
-      targetRotation.current.x,
-      0.08
-    )
-    groupRef.current.rotation.y = THREE.MathUtils.lerp(
-      groupRef.current.rotation.y,
-      targetRotation.current.y,
-      0.08
-    )
-    groupRef.current.rotation.z = THREE.MathUtils.lerp(
-      groupRef.current.rotation.z,
-      targetRotation.current.z,
-      0.08
-    )
+    groupRef.current.quaternion.slerp(targetQuaternion.current, 0.08)
   })
   
   return (
@@ -120,12 +101,10 @@ function Platform() {
 }
 
 interface RocketModelProps {
-  pitch: number
-  yaw: number
-  roll: number
+  attitudeQuaternion: AttitudeQuaternion
 }
 
-function RocketModelComponent({ pitch, yaw, roll }: RocketModelProps) {
+function RocketModelComponent({ attitudeQuaternion }: RocketModelProps) {
   return (
     <div className="w-full h-full">
       <Canvas
@@ -137,7 +116,7 @@ function RocketModelComponent({ pitch, yaw, roll }: RocketModelProps) {
         <directionalLight position={[-6, 4, -4]} intensity={0.7} />
         <pointLight position={[0, -3, 0]} intensity={0.8} color="#ff6600" />
         
-        <RocketMesh pitch={pitch} yaw={yaw} roll={roll} />
+        <RocketMesh attitudeQuaternion={attitudeQuaternion} />
         <Platform />
         <OrbitControls enablePan={false} minDistance={4} maxDistance={12} />
       </Canvas>

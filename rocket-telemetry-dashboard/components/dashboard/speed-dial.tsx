@@ -10,9 +10,32 @@ interface SpeedDialProps {
   secondaryValue?: number
   secondaryLabel?: string
   size?: number
+  derived?: boolean
+  secondaryDerived?: boolean
 }
 
-function SpeedDialComponent({ value, maxValue, unit, label, secondaryValue, secondaryLabel, size = 140 }: SpeedDialProps) {
+function DerivedBadge() {
+  return (
+    <span
+      className="rounded border border-primary/30 px-1 py-0 text-[9px] font-semibold text-primary/80"
+      title="Derived"
+    >
+      DER
+    </span>
+  )
+}
+
+function SpeedDialComponent({
+  value,
+  maxValue,
+  unit,
+  label,
+  secondaryValue,
+  secondaryLabel,
+  size = 140,
+  derived,
+  secondaryDerived,
+}: SpeedDialProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   
   useEffect(() => {
@@ -142,10 +165,14 @@ function SpeedDialComponent({ value, maxValue, unit, label, secondaryValue, seco
           <div className="text-xs text-muted-foreground">{unit}</div>
         </div>
       </div>
-      <div className="text-xs font-medium text-primary mt-0.5">{label}</div>
+      <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-primary">
+        <span>{label}</span>
+        {derived && <DerivedBadge />}
+      </div>
       {secondaryValue !== undefined && secondaryLabel && (
-        <div className="text-xs text-muted-foreground">
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
           {secondaryLabel}: <span className="text-foreground font-mono">{secondaryValue.toFixed(2)}</span>
+          {secondaryDerived && <DerivedBadge />}
         </div>
       )}
     </div>

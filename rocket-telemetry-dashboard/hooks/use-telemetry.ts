@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 
+export type AttitudeQuaternion = [number, number, number, number]
+
 export interface TelemetryData {
   timestamp: number
   timestampUS: number
@@ -27,6 +29,7 @@ export interface TelemetryData {
   pitch: number
   yaw: number
   roll: number
+  attitudeQuaternion: AttitudeQuaternion
   temperature: number
   pressure: number
   pressureHpa: number
@@ -43,6 +46,7 @@ export interface TelemetryData {
   maxQ: number
   mach: number
   verticalVelocity: number
+  verticalVelocitySamples: AltitudeSample[]
 }
 
 export interface HistoricalData {
@@ -54,6 +58,10 @@ export interface HistoricalData {
 
 type BackendTelemetry = Record<string, unknown>
 type TelemetryMode = 'live' | 'simulated'
+type AltitudeSample = {
+  missionTime: number
+  altitude: number
+}
 
 const DEFAULT_API_URL = 'http://localhost:8080'
 const RECONNECT_DELAY_MS = 1000
@@ -61,11 +69,21 @@ const COMMANDS_CAPABILITY_POLL_MS = 5000
 const SIMULATED_UPDATE_INTERVAL_MS = 100
 const SIMULATED_LAUNCH_LAT = 28.5729
 const SIMULATED_LAUNCH_LNG = -80.6490
-const INITIAL_PITCH_DEGREES = 90
-const MAX_VISUAL_PITCH_DELTA_DEGREES = 18
-const MAX_VISUAL_ROLL_DEGREES = 28
-const ATTITUDE_RETURN_RATE = 1.8
+const IDENTITY_ATTITUDE_QUATERNION: AttitudeQuaternion = [0, 0, 0, 1]
+const MAX_INTEGRATION_DELTA_SECONDS = 0.25
+const VERTICAL_VELOCITY_WINDOW_SECONDS = 0.5
+const DERIVED_VALUE_RESPONSE_SECONDS = 0.18
+const DEG_TO_RAD = Math.PI / 180
+const RAD_TO_DEG = 180 / Math.PI
 const CSV_REPLAY_COMPLETE_STATUS = 'CSV_REPLAY_COMPLETE'
+
+// Sensor mounting: +Y points tailward, so the rocket nose is -Y in IMU axes.
+// The model starts nose-up on +Y; +X/+Z match the visual model, while IMU +Y is inverted.
+const IMU_GYRO_TO_MODEL_SIGN = {
+  x: 1,
+  y: -1,
+  z: 1,
+} as const
 
 function getTelemetryApiUrl() {
   return trimTrailingSlash(process.env.NEXT_PUBLIC_TELEMETRY_API_URL || DEFAULT_API_URL)
@@ -143,20 +161,106 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
-function wrapDegrees(value: number) {
-  let wrapped = value
-  while (wrapped > 180) wrapped -= 360
-  while (wrapped < -180) wrapped += 360
-  return wrapped
-}
-
 function vectorMagnitude(x: number, y: number, z: number) {
   return Math.sqrt(x * x + y * y + z * z)
 }
 
-function dampToward(value: number, target: number, deltaSeconds: number) {
-  const factor = clamp(deltaSeconds * ATTITUDE_RETURN_RATE, 0, 0.2)
-  return value + (target - value) * factor
+function normalizeQuaternion(quaternion: AttitudeQuaternion): AttitudeQuaternion {
+  const [x, y, z, w] = quaternion
+  const length = Math.sqrt(x * x + y * y + z * z + w * w)
+  if (!Number.isFinite(length) || length === 0) return [...IDENTITY_ATTITUDE_QUATERNION]
+  return [x / length, y / length, z / length, w / length]
+}
+
+function multiplyQuaternions(a: AttitudeQuaternion, b: AttitudeQuaternion): AttitudeQuaternion {
+  const [ax, ay, az, aw] = a
+  const [bx, by, bz, bw] = b
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ]
+}
+
+function integrateAttitudeQuaternion(
+  previousQuaternion: AttitudeQuaternion | undefined,
+  gyroXDPS: number,
+  gyroYDPS: number,
+  gyroZDPS: number,
+  deltaSeconds: number,
+): AttitudeQuaternion {
+  const previous = normalizeQuaternion(previousQuaternion ?? IDENTITY_ATTITUDE_QUATERNION)
+  if (deltaSeconds <= 0) return previous
+
+  const wx = gyroXDPS * IMU_GYRO_TO_MODEL_SIGN.x * DEG_TO_RAD
+  const wy = gyroYDPS * IMU_GYRO_TO_MODEL_SIGN.y * DEG_TO_RAD
+  const wz = gyroZDPS * IMU_GYRO_TO_MODEL_SIGN.z * DEG_TO_RAD
+  const angularSpeed = vectorMagnitude(wx, wy, wz)
+  if (!Number.isFinite(angularSpeed) || angularSpeed === 0) return previous
+
+  const angle = angularSpeed * deltaSeconds
+  const halfAngle = angle / 2
+  const scale = Math.sin(halfAngle) / angularSpeed
+  const deltaQuaternion: AttitudeQuaternion = [
+    wx * scale,
+    wy * scale,
+    wz * scale,
+    Math.cos(halfAngle),
+  ]
+
+  return normalizeQuaternion(multiplyQuaternions(previous, deltaQuaternion))
+}
+
+function rotateVectorByQuaternion(quaternion: AttitudeQuaternion, vector: [number, number, number]) {
+  const [qx, qy, qz, qw] = quaternion
+  const [vx, vy, vz] = vector
+  const tx = 2 * (qy * vz - qz * vy)
+  const ty = 2 * (qz * vx - qx * vz)
+  const tz = 2 * (qx * vy - qy * vx)
+
+  return [
+    vx + qw * tx + qy * tz - qz * ty,
+    vy + qw * ty + qz * tx - qx * tz,
+    vz + qw * tz + qx * ty - qy * tx,
+  ] as const
+}
+
+function attitudeDisplayAngles(quaternion: AttitudeQuaternion) {
+  const nose = rotateVectorByQuaternion(quaternion, [0, 1, 0])
+  const horizontalMagnitude = Math.sqrt(nose[0] * nose[0] + nose[2] * nose[2])
+
+  return {
+    pitch: Math.asin(clamp(nose[1], -1, 1)) * RAD_TO_DEG,
+    yaw: horizontalMagnitude > 0.0001 ? Math.atan2(nose[0], nose[2]) * RAD_TO_DEG : 0,
+    roll: 0,
+  }
+}
+
+function smoothDerivedValue(previous: number | undefined, next: number, deltaSeconds: number) {
+  if (previous === undefined || deltaSeconds <= 0) return next
+  const factor = 1 - Math.exp(-deltaSeconds / DERIVED_VALUE_RESPONSE_SECONDS)
+  return previous + (next - previous) * clamp(factor, 0, 1)
+}
+
+function calculateWindowedVerticalVelocity(
+  previous: TelemetryData | null,
+  missionTime: number,
+  altitude: number,
+) {
+  const previousSamples = previous?.verticalVelocitySamples ?? []
+  const samples = [
+    ...previousSamples,
+    { missionTime, altitude },
+  ].filter(sample => missionTime - sample.missionTime <= VERTICAL_VELOCITY_WINDOW_SECONDS)
+
+  const baseline = samples[0]
+  const elapsedSeconds = baseline ? missionTime - baseline.missionTime : 0
+  const verticalVelocity = elapsedSeconds > 0
+    ? (altitude - baseline.altitude) / elapsedSeconds
+    : previous?.verticalVelocity ?? 0
+
+  return { verticalVelocity, samples }
 }
 
 function fixTypeLabel(fixType: number) {
@@ -366,22 +470,28 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     return null
   }
 
-  const elapsedSeconds = previous ? missionTime - previous.missionTime : 0
-  const verticalVelocity = previous && elapsedSeconds > 0
-    ? (altitude - previous.altitude) / elapsedSeconds
-    : previous?.verticalVelocity || 0
-  const attitudeDeltaSeconds = previous ? clamp((timestampUS - previous.timestampUS) / 1_000_000, 0, 0.25) : 0
-  const integratedPitch = (previous?.pitch ?? INITIAL_PITCH_DEGREES) + imuGyroX * attitudeDeltaSeconds
-  const integratedRoll = wrapDegrees((previous?.roll ?? 0) - imuGyroY * attitudeDeltaSeconds)
-  const pitch = clamp(
-    dampToward(integratedPitch, INITIAL_PITCH_DEGREES, attitudeDeltaSeconds),
-    INITIAL_PITCH_DEGREES - MAX_VISUAL_PITCH_DELTA_DEGREES,
-    INITIAL_PITCH_DEGREES + MAX_VISUAL_PITCH_DELTA_DEGREES,
+  const timelineReset = previous !== null && timestampUS < previous.timestampUS
+  const previousInTimeline = timelineReset ? null : previous
+  const sampleDeltaSeconds = previousInTimeline
+    ? clamp((timestampUS - previousInTimeline.timestampUS) / 1_000_000, 0, MAX_INTEGRATION_DELTA_SECONDS)
+    : 0
+  const { verticalVelocity, samples: verticalVelocitySamples } = calculateWindowedVerticalVelocity(
+    previousInTimeline,
+    missionTime,
+    altitude,
   )
-  const roll = clamp(
-    dampToward(integratedRoll, 0, attitudeDeltaSeconds),
-    -MAX_VISUAL_ROLL_DEGREES,
-    MAX_VISUAL_ROLL_DEGREES,
+  const attitudeQuaternion = integrateAttitudeQuaternion(
+    previousInTimeline?.attitudeQuaternion,
+    imuGyroX,
+    imuGyroY,
+    imuGyroZ,
+    sampleDeltaSeconds,
+  )
+  const { pitch, yaw, roll } = attitudeDisplayAngles(attitudeQuaternion)
+  const displayedAdxlMagnitude = smoothDerivedValue(
+    previousInTimeline?.adxlMagnitude,
+    adxlMagnitude,
+    sampleDeltaSeconds,
   )
   const connectionStatus = readString(payload, 'connection_status') || 'OK'
   const telemetryFresh = connectionStatus === 'OK' || connectionStatus === CSV_REPLAY_COMPLETE_STATUS
@@ -397,8 +507,8 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     altitude,
     baroAltitude: altitude,
     velocity,
-    acceleration: adxlMagnitude,
-    adxlMagnitude,
+    acceleration: displayedAdxlMagnitude,
+    adxlMagnitude: displayedAdxlMagnitude,
     adxlX,
     adxlY,
     adxlZ,
@@ -409,8 +519,9 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     imuGyroY,
     imuGyroZ,
     pitch,
-    yaw: 0,
+    yaw,
     roll,
+    attitudeQuaternion,
     temperature,
     pressure,
     pressureHpa,
@@ -427,6 +538,7 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     maxQ: 0,
     mach: Math.max(0, velocity / 343),
     verticalVelocity,
+    verticalVelocitySamples,
   }
 }
 
