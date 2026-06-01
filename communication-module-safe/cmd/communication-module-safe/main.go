@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kranz/communication-module-safe/internal/config"
+	"kranz/communication-module-safe/internal/csvreplay"
 	"kranz/communication-module-safe/internal/httpapi"
 	"kranz/communication-module-safe/internal/model"
 	"kranz/communication-module-safe/internal/protocol"
@@ -32,11 +33,33 @@ func main() {
 
 	logger := log.New(os.Stdout, "[communication-module-safe] ", log.LstdFlags|log.Lmicroseconds)
 
-	port, err := serialio.Open(cfg.SerialPort, cfg.SerialBaud, cfg.SerialReadTimeout)
-	if err != nil {
-		logger.Fatalf("failed to open serial port %q: %v", cfg.SerialPort, err)
+	var csvFrames []csvreplay.Frame
+	if cfg.TelemetrySource == config.TelemetrySourceCSV {
+		csvFrames, err = csvreplay.Load(cfg.TelemetryCSVPath)
+		if err != nil {
+			logger.Fatalf("failed to load CSV replay file %q: %v", cfg.TelemetryCSVPath, err)
+		}
+		logger.Printf("loaded %d CSV replay frames from %s at %.3f Hz", len(csvFrames), cfg.TelemetryCSVPath, cfg.TelemetryCSVRateHz)
 	}
-	defer port.Close()
+
+	rawLogWriter, rawLogCloser, err := openRawLog(cfg.RawLogDir)
+	if err != nil {
+		logger.Printf("raw logging disabled: %v", err)
+	}
+	if rawLogCloser != nil {
+		defer rawLogCloser.Close()
+	}
+
+	var device *serialio.Device
+	var port serialio.Port
+	if cfg.TelemetrySource == config.TelemetrySourceSerial {
+		port, err = serialio.Open(cfg.SerialPort, cfg.SerialBaud, cfg.SerialReadTimeout)
+		if err != nil {
+			logger.Fatalf("failed to open serial port %q: %v", cfg.SerialPort, err)
+		}
+		defer port.Close()
+		device = serialio.NewDevice(port, logger, rawLogWriter)
+	}
 
 	var trackerDevice *serialio.Device
 	var trackerPort serialio.Port
@@ -48,16 +71,6 @@ func main() {
 		defer trackerPort.Close()
 		logger.Printf("tracker forwarding enabled on %s at %d baud", cfg.TrackerSerialPort, cfg.TrackerSerialBaud)
 	}
-
-	rawLogWriter, rawLogCloser, err := openRawLog(cfg.RawLogDir)
-	if err != nil {
-		logger.Printf("raw logging disabled: %v", err)
-	}
-	if rawLogCloser != nil {
-		defer rawLogCloser.Close()
-	}
-
-	device := serialio.NewDevice(port, logger, rawLogWriter)
 	if trackerPort != nil {
 		trackerDevice = serialio.NewDevice(trackerPort, logger, rawLogWriter)
 	}
@@ -68,8 +81,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go runSerialLoop(ctx, cfg, device, trackerDevice, statusStore, hub, logger)
-	go runTelemetryStaleLoop(ctx, cfg, statusStore, hub)
+	if cfg.TelemetrySource == config.TelemetrySourceSerial {
+		go runSerialLoop(ctx, cfg, device, trackerDevice, statusStore, hub, logger)
+		go runTelemetryStaleLoop(ctx, cfg, statusStore, hub)
+	} else {
+		go runCSVReplayLoop(ctx, cfg, csvFrames, trackerDevice, statusStore, hub, logger)
+	}
 
 	go func() {
 		logger.Printf("listening on %s", cfg.ListenAddr)
@@ -112,24 +129,79 @@ func runSerialLoop(
 		statusStore.UpdateTelemetry(telemetry, rawFrameHex, receivedAt)
 		hub.Publish(telemetry)
 
-		if trackerDevice != nil {
-			packet := tracker.FormatPositionPacket(
-				tracker.AntennaPosition{
-					X: cfg.TrackerAntennaX,
-					Y: cfg.TrackerAntennaY,
-					Z: cfg.TrackerAntennaZ,
-				},
-				telemetry,
-			)
-			if err := trackerDevice.WriteCommand(packet); err != nil {
-				statusStore.RecordTransportError(fmt.Errorf("tracker serial write failed: %w", err))
-				logger.Printf("tracker serial write failed: %v", err)
-			}
-		}
+		forwardTracker(cfg, trackerDevice, statusStore, telemetry, logger)
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		statusStore.RecordTransportError(err)
 		logger.Printf("serial loop stopped: %v", err)
+	}
+}
+
+func runCSVReplayLoop(
+	ctx context.Context,
+	cfg config.Config,
+	frames []csvreplay.Frame,
+	trackerDevice *serialio.Device,
+	statusStore *store.Store,
+	hub *pubsub.Hub[model.Telemetry],
+	logger *log.Logger,
+) {
+	statusStore.SetCSVReplayStatus(csvreplay.StatusRunning)
+
+	err := csvreplay.Run(ctx, frames, cfg.TelemetryCSVRateHz, func(frame csvreplay.Frame, receivedAt time.Time) error {
+		telemetry, err := frame.Telemetry(receivedAt)
+		if err != nil {
+			statusStore.RecordParseError(frame.RawFrame, receivedAt, err)
+			return fmt.Errorf("parse CSV replay row %d: %w", frame.Row, err)
+		}
+
+		telemetry.ConnectionStatus = "OK"
+		statusStore.UpdateTelemetry(telemetry, frame.RawFrame, receivedAt)
+		hub.Publish(telemetry)
+		forwardTracker(cfg, trackerDevice, statusStore, telemetry, logger)
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			statusStore.RecordTransportError(err)
+			logger.Printf("CSV replay stopped with error: %v", err)
+		}
+		return
+	}
+
+	statusStore.SetCSVReplayStatus(csvreplay.StatusCompleted)
+	if latest, ok := statusStore.Latest(); ok {
+		completedAt := time.Now().UTC()
+		latest.ReceivedAt = completedAt
+		latest.ConnectionStatus = csvreplay.ConnectionStatusComplete
+		statusStore.UpdateTelemetry(latest, "CSV replay complete", completedAt)
+		hub.Publish(latest)
+	}
+	logger.Printf("CSV replay completed after %d frames", len(frames))
+}
+
+func forwardTracker(
+	cfg config.Config,
+	trackerDevice *serialio.Device,
+	statusStore *store.Store,
+	telemetry model.Telemetry,
+	logger *log.Logger,
+) {
+	if trackerDevice == nil {
+		return
+	}
+
+	packet := tracker.FormatPositionPacket(
+		tracker.AntennaPosition{
+			X: cfg.TrackerAntennaX,
+			Y: cfg.TrackerAntennaY,
+			Z: cfg.TrackerAntennaZ,
+		},
+		telemetry,
+	)
+	if err := trackerDevice.WriteCommand(packet); err != nil {
+		statusStore.RecordTransportError(fmt.Errorf("tracker serial write failed: %w", err))
+		logger.Printf("tracker serial write failed: %v", err)
 	}
 }
 

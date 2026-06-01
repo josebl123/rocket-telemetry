@@ -1,8 +1,8 @@
 # Rocket Telemetry
 
-Rocket Telemetry is a two-part stack for receiving rocket telemetry over USB serial and visualizing it in a live operations dashboard.
+Rocket Telemetry is a two-part stack for receiving rocket telemetry over USB serial, replaying decoded CSV telemetry, and visualizing both in a live operations dashboard.
 
-- `communication-module-safe`: Go backend that reads the USB serial stream, parses binary telemetry packets, stores the latest valid frame, exposes health/API endpoints, and broadcasts live updates.
+- `communication-module-safe`: Go backend that reads the USB serial stream or a decoded CSV replay file, stores the latest valid frame, exposes health/API endpoints, and broadcasts live updates.
 - `rocket-telemetry-dashboard`: Next.js frontend that consumes the backend stream or generates simulated telemetry for UI visualization without hardware.
 
 ## Repository Layout
@@ -17,17 +17,18 @@ Rocket Telemetry is a two-part stack for receiving rocket telemetry over USB ser
 
 - Go 1.21.1 or newer for the backend.
 - Node.js 20 or newer and npm for the frontend.
-- A USB serial telemetry source for live mode. No hardware is needed for simulated mode.
+- A USB serial telemetry source for live USB mode. No hardware is needed for CSV replay or simulated dashboard mode.
 - Optional: a second USB serial device for tracker forwarding.
 
 ## Data Flow
 
 ```text
-USB serial telemetry source
+USB serial telemetry source or decoded CSV replay file
         |
         v
 communication-module-safe
   - reads binary frames with `5A A5` header
+  - or replays decoded CSV rows at a configured rate
   - parses 136-byte little-endian telemetry payloads
   - stores latest valid telemetry
   - optionally forwards GPS position to a tracker serial port
@@ -83,6 +84,7 @@ Terminal 1, backend:
 ```bash
 cd communication-module-safe
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -listen :8080
 ```
@@ -97,6 +99,7 @@ Enable command TX only when you intentionally want the dashboard/backend to writ
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -commands-enabled \
   -listen :8080
@@ -106,6 +109,7 @@ With optional tracker forwarding:
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -tracker-serial-port /dev/ttyUSB1 \
   -tracker-antenna-x -34.603722 \
@@ -129,6 +133,30 @@ If the frontend and backend are on different machines, start the frontend with:
 ```bash
 NEXT_PUBLIC_TELEMETRY_API_URL=http://<backend-ip>:8080 npm run dev
 ```
+
+### CSV Replay Stack
+
+Use this when telemetry was already captured in a decoded CSV file like `log.csv`. The backend publishes replayed rows through the same API/WebSocket endpoints as live USB telemetry, so the frontend still runs in live mode.
+
+Terminal 1, backend:
+
+```bash
+cd communication-module-safe
+go run ./cmd/communication-module-safe \
+  -telemetry-source csv \
+  -telemetry-csv-path /path/to/log.csv \
+  -telemetry-csv-rate-hz 100 \
+  -listen :8080
+```
+
+Terminal 2, frontend:
+
+```bash
+cd rocket-telemetry-dashboard
+npm run dev
+```
+
+Open `http://localhost:3000`. When the file ends, the dashboard keeps the last sample visible and shows replay completion. Restart the backend to replay the file from the beginning.
 
 ## Ports By Operating System
 
@@ -157,6 +185,7 @@ Run the backend with the matching device:
 ```bash
 cd communication-module-safe
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/cu.usbserial-0001 \
   -listen :8080
 ```
@@ -179,6 +208,7 @@ Run the backend:
 ```bash
 cd communication-module-safe
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -listen :8080
 ```
@@ -199,13 +229,13 @@ PowerShell example:
 
 ```powershell
 cd communication-module-safe
-go run ./cmd/communication-module-safe -serial-port COM3 -listen :8080
+go run ./cmd/communication-module-safe -telemetry-source serial -serial-port COM3 -listen :8080
 ```
 
 For ports above `COM9`, use the extended Windows device path:
 
 ```powershell
-go run ./cmd/communication-module-safe -serial-port "\\.\COM10" -listen :8080
+go run ./cmd/communication-module-safe -telemetry-source serial -serial-port "\\.\COM10" -listen :8080
 ```
 
 Close any other serial monitor before starting the backend.
@@ -219,7 +249,7 @@ Close any other serial monitor before starting the backend.
 
 ## Telemetry Packet
 
-The backend expects a binary packet:
+In serial mode, the backend expects a binary packet:
 
 - `2` byte header on the wire: `5A A5`.
 - `136` byte payload after the header.
@@ -287,9 +317,13 @@ Current mapping:
 
 That means `x=latitude`, `y=longitude`, and `z=gnss_hmsl_m` until a different tracker coordinate convention is defined.
 
+## CSV Replay Format
+
+CSV replay expects a decoded CSV like `log.csv`, not raw bytes. Required columns use the readable names from that file, such as `timestamp_us`, `frame_number`, `imu_ax_g`, `imu_gx_dps`, `pressure_mbar`, `battery_mv`, `gnss_lat_deg_e7`, `gnss_lon_deg_e7`, `gnss_fixtype`, and `freshness`. Extra columns like `sync_word`, `gnss_reserved`, and `crc16` are accepted and ignored. If `imu_timestamp_us` is missing, the backend uses `timestamp_us`.
+
 ## Backend API
 
-- `GET /healthz`: health, command capability, telemetry freshness, last raw frame, last parser/transport errors, subscriber count.
+- `GET /healthz`: health, telemetry source, CSV replay status, command capability, telemetry freshness, last raw frame, last parser/transport errors, subscriber count.
 - `GET /telemetry/latest`: latest valid parsed telemetry snapshot.
 - `GET /telemetry`: WebSocket stream of telemetry snapshots.
 - `GET /events/telemetry`: SSE stream of telemetry snapshots.
@@ -308,7 +342,10 @@ Backend configuration is available as flags or `KMC_*` environment variables:
 | Flag | Env var | Default |
 |---|---|---|
 | `-listen` | `KMC_LISTEN_ADDR` | `:8080` |
-| `-serial-port` | `KMC_SERIAL_PORT` | required |
+| `-telemetry-source` | `KMC_TELEMETRY_SOURCE` | `serial` |
+| `-telemetry-csv-path` | `KMC_TELEMETRY_CSV_PATH` | required when source is `csv` |
+| `-telemetry-csv-rate-hz` | `KMC_TELEMETRY_CSV_RATE_HZ` | `100` |
+| `-serial-port` | `KMC_SERIAL_PORT` | required when source is `serial` |
 | `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` |
 | `-commands-enabled` | `KMC_COMMANDS_ENABLED` | `false` |
 | `-tracker-serial-port` | `KMC_TRACKER_SERIAL_PORT` | empty |
@@ -333,7 +370,7 @@ Frontend configuration:
 
 ## Frontend Command Console
 
-The command console is disabled by default. In live mode the dashboard reads `GET /healthz` and only shows the `Commands` button when the backend reports `commands_enabled: true`.
+The command console is disabled by default. In live USB mode the dashboard reads `GET /healthz` and only shows the `Commands` button when the backend reports `commands_enabled: true`. CSV replay mode rejects command TX because no flight serial port is open.
 
 When enabled, it sends `POST /command` requests to `NEXT_PUBLIC_TELEMETRY_API_URL` and supports:
 
@@ -385,6 +422,8 @@ cd rocket-telemetry-dashboard
 ## Troubleshooting
 
 - `-serial-port is required`: live backend mode always needs a USB serial device. Use the simulated dashboard when no hardware is connected.
+- `-telemetry-csv-path is required`: CSV replay mode needs the decoded CSV file path.
+- `-commands-enabled cannot be used when -telemetry-source=csv`: CSV replay has no flight serial TX path.
 - `no matches found: /dev/tty.usb*` on macOS: no matching device is connected, or the device uses a `/dev/cu.*` name instead.
 - Permission denied on Linux serial ports: add your user to `dialout`, `uucp`, or the distro-specific serial group, then log out/in.
 - Dashboard shows no live data: confirm `curl http://localhost:8080/healthz`, check that the backend serial port is correct, and make sure `NEXT_PUBLIC_TELEMETRY_API_URL` points to the backend.

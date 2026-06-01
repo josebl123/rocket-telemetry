@@ -239,6 +239,9 @@ func (command Command) StateCode() (string, error) {
 type HealthReport struct {
 	Status                string     `json:"status"`
 	CommandsEnabled       bool       `json:"commands_enabled"`
+	TelemetrySource       string     `json:"telemetry_source"`
+	CSVReplayStatus       string     `json:"csv_replay_status,omitempty"`
+	CSVReplayRateHz       float64    `json:"csv_replay_rate_hz,omitempty"`
 	LatestStatusAvailable bool       `json:"latest_status_available"`
 	LastTelemetryAt       *time.Time `json:"last_telemetry_at,omitempty"`
 	TelemetryAgeSeconds   float64    `json:"telemetry_age_seconds,omitempty"`

@@ -85,6 +85,10 @@ func (server *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	report := server.store.Health(time.Now().UTC(), server.cfg.TelemetryStaleAfter, server.hub.Count())
 	report.CommandsEnabled = server.cfg.CommandsEnabled
+	report.TelemetrySource = string(server.cfg.TelemetrySource)
+	if server.cfg.TelemetrySource == config.TelemetrySourceCSV {
+		report.CSVReplayRateHz = server.cfg.TelemetryCSVRateHz
+	}
 	writeJSON(w, http.StatusOK, report)
 }
 

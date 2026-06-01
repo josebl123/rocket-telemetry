@@ -1,17 +1,17 @@
 # rocket-telemetry-dashboard
 
-`rocket-telemetry-dashboard` is the Next.js frontend for the Rocket Telemetry stack. It can run against the live Go backend or generate simulated telemetry locally for UI review without USB hardware.
+`rocket-telemetry-dashboard` is the Next.js frontend for the Rocket Telemetry stack. It can run against the Go backend in live USB mode, against the backend in CSV replay mode, or generate simulated telemetry locally for UI review without hardware.
 
 ## Modes
 
-- Live mode: reads `GET /telemetry/latest` and `ws://.../telemetry` from `communication-module-safe`.
+- Live mode: reads `GET /telemetry/latest` and `ws://.../telemetry` from `communication-module-safe`, whether the backend source is USB serial or CSV replay.
 - Simulated mode: generates telemetry in the browser using the same normalized frontend data path.
 
 ## Prerequisites
 
 - Node.js 20 or newer.
 - npm.
-- For live mode only: the Go backend running and reachable from the browser.
+- For backend-backed mode: the Go backend running and reachable from the browser.
 
 ## Quick Start
 
@@ -33,7 +33,7 @@ On Windows PowerShell:
 $env:NEXT_PUBLIC_TELEMETRY_MODE="simulated"; npm run dev
 ```
 
-Run against the live backend:
+Run against the backend:
 
 ```bash
 npm run dev
@@ -41,14 +41,26 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-## Live Backend Setup
+## Backend Setup
 
 Start the backend separately:
 
 ```bash
 cd ../communication-module-safe
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
+  -listen :8080
+```
+
+For CSV replay instead of USB serial:
+
+```bash
+cd ../communication-module-safe
+go run ./cmd/communication-module-safe \
+  -telemetry-source csv \
+  -telemetry-csv-path /path/to/log.csv \
+  -telemetry-csv-rate-hz 100 \
   -listen :8080
 ```
 
@@ -62,6 +74,8 @@ Check backend health before debugging the frontend:
 ```bash
 curl http://localhost:8080/healthz
 ```
+
+In CSV replay mode, the dashboard remains in frontend live mode. When the backend finishes the file, the UI shows `Replay Complete` and keeps the last sample visible.
 
 Serial device examples for the backend:
 
@@ -178,6 +192,7 @@ In live mode, the dashboard polls `${NEXT_PUBLIC_TELEMETRY_API_URL}/healthz` and
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -commands-enabled \
   -listen :8080
@@ -215,6 +230,7 @@ Type-only check:
 ## Troubleshooting
 
 - No data in live mode: confirm the backend is running and `curl http://localhost:8080/healthz` works.
+- CSV replay ended: `Replay Complete` is expected; restart the backend to replay the file again.
 - Browser console shows WebSocket/CORS errors: set `NEXT_PUBLIC_TELEMETRY_API_URL` to the backend address and start the backend with `-allowed-origins http://<dashboard-ip>:3000` for remote dashboards.
 - Commands button is hidden: live mode requires backend `commands_enabled: true`; simulated mode requires `NEXT_PUBLIC_COMMANDS_ENABLED=true`.
 - No USB hardware available: run `npm run dev:simulated` on macOS/Linux or set `NEXT_PUBLIC_TELEMETRY_MODE=simulated` before `npm run dev`.

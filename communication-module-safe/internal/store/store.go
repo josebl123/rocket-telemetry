@@ -21,6 +21,7 @@ type Store struct {
 	lastCommand           string
 	lastCommandAt         time.Time
 	lastStaleBroadcastFor int64
+	csvReplayStatus       string
 }
 
 func New() *Store {
@@ -70,6 +71,18 @@ func (store *Store) RecordCommand(command string, sentAt time.Time) {
 	store.lastCommandAt = sentAt
 }
 
+func (store *Store) SetCSVReplayStatus(status string) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.csvReplayStatus = status
+}
+
+func (store *Store) CSVReplayStatus() string {
+	store.mu.RLock()
+	defer store.mu.RUnlock()
+	return store.csvReplayStatus
+}
+
 func (store *Store) Latest() (model.Telemetry, bool) {
 	store.mu.RLock()
 	defer store.mu.RUnlock()
@@ -111,6 +124,7 @@ func (store *Store) Health(now time.Time, staleAfter time.Duration, subscribers 
 		LastParseError:        store.lastParseError,
 		LastTransportError:    store.lastTransportError,
 		LastCommand:           store.lastCommand,
+		CSVReplayStatus:       store.csvReplayStatus,
 		Subscribers:           subscribers,
 	}
 

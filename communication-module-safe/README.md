@@ -1,10 +1,11 @@
 # communication-module-safe
 
-`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device, parses the current binary flight packet, stores the latest valid telemetry frame, streams updates to clients, and can write commands back to the serial link when explicitly enabled.
+`communication-module-safe` is the Go backend for the Rocket Telemetry stack. It reads telemetry from a USB serial device or a decoded CSV replay file, stores the latest valid telemetry frame, streams updates to clients, and can write commands back to the serial link when explicitly enabled.
 
 ## Responsibilities
 
 - Open and read a configured serial device.
+- Replay decoded CSV telemetry at a configured frequency.
 - Synchronize on the binary telemetry header `5A A5`.
 - Parse 136-byte little-endian telemetry payloads.
 - Reject malformed packets without overwriting the last good telemetry.
@@ -18,15 +19,16 @@
 ## Prerequisites
 
 - Go 1.21.1 or newer.
-- A USB serial telemetry source connected to the computer.
+- A USB serial telemetry source connected to the computer for live USB mode, or a decoded CSV file for replay mode.
 - Optional: a second USB serial device if tracker forwarding is enabled.
 
 ## Run
 
-From this directory:
+From this directory, live USB mode:
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -listen :8080
 ```
@@ -41,15 +43,29 @@ Run with command TX enabled:
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -commands-enabled \
   -listen :8080
 ```
 
+Run CSV replay mode:
+
+```bash
+go run ./cmd/communication-module-safe \
+  -telemetry-source csv \
+  -telemetry-csv-path /path/to/log.csv \
+  -telemetry-csv-rate-hz 100 \
+  -listen :8080
+```
+
+CSV replay uses the same `/telemetry/latest`, `/telemetry`, and SSE endpoints as live USB mode. When the file ends, the latest sample remains available with `connection_status` set to `CSV_REPLAY_COMPLETE`; restart the backend to replay from the beginning.
+
 Run with tracker forwarding enabled:
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -tracker-serial-port /dev/ttyUSB1 \
   -tracker-antenna-x -34.603722 \
@@ -58,7 +74,7 @@ go run ./cmd/communication-module-safe \
   -listen :8080
 ```
 
-Command TX is disabled by default. Tracker forwarding is disabled unless `-tracker-serial-port` is set.
+Command TX is disabled by default and cannot be enabled in CSV replay mode. Tracker forwarding is disabled unless `-tracker-serial-port` is set.
 
 ## Ports By Operating System
 
@@ -81,6 +97,7 @@ Run:
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/cu.usbserial-0001 \
   -listen :8080
 ```
@@ -102,6 +119,7 @@ Run:
 
 ```bash
 go run ./cmd/communication-module-safe \
+  -telemetry-source serial \
   -serial-port /dev/ttyUSB0 \
   -listen :8080
 ```
@@ -121,13 +139,13 @@ Find the COM port in Device Manager under **Ports (COM & LPT)**. Common values a
 PowerShell:
 
 ```powershell
-go run ./cmd/communication-module-safe -serial-port COM3 -listen :8080
+go run ./cmd/communication-module-safe -telemetry-source serial -serial-port COM3 -listen :8080
 ```
 
 For ports above `COM9`, use the extended device path:
 
 ```powershell
-go run ./cmd/communication-module-safe -serial-port "\\.\COM10" -listen :8080
+go run ./cmd/communication-module-safe -telemetry-source serial -serial-port "\\.\COM10" -listen :8080
 ```
 
 Close any other serial monitor before starting the backend.
@@ -146,7 +164,10 @@ Flags and environment variables are equivalent.
 | Flag | Env var | Default | Description |
 |---|---|---|---|
 | `-listen` | `KMC_LISTEN_ADDR` | `:8080` | HTTP listen address |
-| `-serial-port` | `KMC_SERIAL_PORT` | required | USB serial device path |
+| `-telemetry-source` | `KMC_TELEMETRY_SOURCE` | `serial` | telemetry source: `serial` or `csv` |
+| `-telemetry-csv-path` | `KMC_TELEMETRY_CSV_PATH` | required when source is `csv` | decoded CSV replay file path |
+| `-telemetry-csv-rate-hz` | `KMC_TELEMETRY_CSV_RATE_HZ` | `100` | CSV replay frequency in Hz |
+| `-serial-port` | `KMC_SERIAL_PORT` | required when source is `serial` | USB serial device path |
 | `-serial-baud` | `KMC_SERIAL_BAUD` | `115200` | serial baud rate |
 | `-commands-enabled` | `KMC_COMMANDS_ENABLED` | `false` | enable `POST /command` writes to the serial device |
 | `-tracker-serial-port` | `KMC_TRACKER_SERIAL_PORT` | empty | optional tracker USB serial device path |
@@ -162,7 +183,7 @@ Flags and environment variables are equivalent.
 
 ## Telemetry Protocol
 
-The RX packet is a binary frame:
+In serial mode, the RX packet is a binary frame:
 
 - Header on the wire: `5A A5`.
 - Payload after the header: `136` bytes.
@@ -241,6 +262,16 @@ Example parsed response shape:
 }
 ```
 
+## CSV Replay
+
+CSV replay expects a decoded CSV with the same column names as the provided `log.csv`. Required columns are:
+
+```text
+frame_number,timestamp_us,imu_ax_g,imu_ay_g,imu_az_g,imu_gx_dps,imu_gy_dps,imu_gz_dps,imu_temp1_c,imu_temp2_c,imu_error_count,adxl_ax_g,adxl_ay_g,adxl_az_g,pressure_mbar,temperature_c,altitude_m,battery_mv,gnss_itow_ms,gnss_lon_deg_e7,gnss_lat_deg_e7,gnss_height_mm,gnss_hmsl_mm,gnss_veln_mm_s,gnss_vele_mm_s,gnss_veld_mm_s,gnss_gspeed_mm_s,gnss_hacc_mm,gnss_vacc_mm,gnss_sacc_mm_s,gnss_fixtype,gnss_numsv,gnss_flags,freshness
+```
+
+Extra columns such as `sync_word`, `gnss_reserved`, and `crc16` are accepted and ignored. If `imu_timestamp_us` is present it is used; otherwise the backend uses `timestamp_us` as the IMU timestamp.
+
 ## Tracker Forwarding
 
 When `-tracker-serial-port` is set, every valid telemetry frame is forwarded to the tracker serial port as:
@@ -267,7 +298,7 @@ This means `x=latitude`, `y=longitude`, and `z=gnss_hmsl_m` for now. If the trac
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/healthz` | health, command capability, freshness, last frame/error, subscriber count |
+| `GET` | `/healthz` | health, telemetry source, CSV replay status, command capability, freshness, last frame/error, subscriber count |
 | `GET` | `/telemetry/latest` | latest valid telemetry snapshot |
 | `GET` | `/status/latest` | compatibility alias for latest telemetry |
 | `GET` | `/telemetry` | WebSocket telemetry stream |
@@ -278,7 +309,7 @@ This means `x=latitude`, `y=longitude`, and `z=gnss_hmsl_m` for now. If the trac
 
 ## Commands
 
-Command TX is disabled by default. Start the backend with `-commands-enabled` or set `KMC_COMMANDS_ENABLED=true` before using `POST /command`; otherwise the endpoint returns `403` and does not write to serial.
+Command TX is disabled by default. Start the backend with `-commands-enabled` or set `KMC_COMMANDS_ENABLED=true` before using `POST /command`; otherwise the endpoint returns `403` and does not write to serial. Command TX is only available in `-telemetry-source serial` mode.
 
 Raw command:
 
@@ -303,9 +334,10 @@ Supported command types are defined in `internal/model/model.go`.
 
 ## Health And Staleness
 
-- Health output includes `commands_enabled`, which the dashboard uses to decide whether to show the command console.
+- Health output includes `telemetry_source`, `csv_replay_status`, `csv_replay_rate_hz`, and `commands_enabled`, which the dashboard uses to decide whether to show the command console.
 - Parser errors are recorded in health output and do not replace the latest good telemetry.
 - If no valid telemetry arrives within `-telemetry-stale-after`, the latest published telemetry is marked with a `connection_status` like `STALE: last telemetry 4.0s ago`.
+- CSV replay does not use stale marking after completion; the final sample stays visible as `CSV_REPLAY_COMPLETE`.
 - Transport errors are also recorded in health output.
 
 Useful checks:
@@ -322,6 +354,8 @@ Pass `-raw-log-dir ./serial-logs` to write raw RX/TX lines to timestamped log fi
 ## Troubleshooting
 
 - `-serial-port is required`: pass a live USB serial device path or set `KMC_SERIAL_PORT`.
+- `-telemetry-csv-path is required`: CSV replay mode needs a decoded CSV file.
+- `-commands-enabled cannot be used when -telemetry-source=csv`: replay mode has no flight serial TX path.
 - `unexpected telemetry payload length`: the firmware and backend disagree on frame size. The backend currently expects `136` payload bytes after `5A A5`.
 - `crc16 mismatch`: bytes arrived, but the CRC-16/CCITT-FALSE check failed. Check framing, baud rate, and firmware CRC settings.
 - Permission denied on Linux: add your user to the serial group, commonly `dialout`, then log out/in.

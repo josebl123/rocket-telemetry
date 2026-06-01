@@ -65,6 +65,7 @@ const INITIAL_PITCH_DEGREES = 90
 const MAX_VISUAL_PITCH_DELTA_DEGREES = 18
 const MAX_VISUAL_ROLL_DEGREES = 28
 const ATTITUDE_RETURN_RATE = 1.8
+const CSV_REPLAY_COMPLETE_STATUS = 'CSV_REPLAY_COMPLETE'
 
 function getTelemetryApiUrl() {
   return trimTrailingSlash(process.env.NEXT_PUBLIC_TELEMETRY_API_URL || DEFAULT_API_URL)
@@ -383,7 +384,7 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     MAX_VISUAL_ROLL_DEGREES,
   )
   const connectionStatus = readString(payload, 'connection_status') || 'OK'
-  const telemetryFresh = connectionStatus === 'OK'
+  const telemetryFresh = connectionStatus === 'OK' || connectionStatus === CSV_REPLAY_COMPLETE_STATUS
 
   return {
     timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
@@ -432,6 +433,7 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
 function getPhaseLabel(telemetry: TelemetryData | null, connected: boolean) {
   if (!connected) return 'Disconnected'
   if (!telemetry) return 'Waiting'
+  if (telemetry.connectionStatus === CSV_REPLAY_COMPLETE_STATUS) return 'Replay Complete'
   if (telemetry.connectionStatus !== 'OK') return 'Stale'
   return fixTypeLabel(telemetry.gnssFixType)
 }
@@ -462,7 +464,7 @@ export function useTelemetry() {
     telemetryRef.current = nextTelemetry
     setTelemetry(nextTelemetry)
 
-    const telemetryFresh = nextTelemetry.connectionStatus === 'OK'
+    const telemetryFresh = nextTelemetry.connectionStatus === 'OK' || nextTelemetry.connectionStatus === CSV_REPLAY_COMPLETE_STATUS
     setIsConnected(telemetryFresh)
     setPhase(getPhaseLabel(nextTelemetry, telemetryFresh))
 
