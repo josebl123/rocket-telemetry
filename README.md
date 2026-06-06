@@ -299,7 +299,7 @@ Payload layout:
 | 133 | 1 | `uint8` | `freshness` | exposed, ignored by UI |
 | 134 | 2 | `uint16` | `crc16` | CRC-16/CCITT-FALSE |
 
-The dashboard estimates full-range visual attitude for the 3D model by integrating IMU gyro X/Y/Z into a quaternion. The model animation is smoothed in the frontend, but the attitude is not clamped near vertical. This estimate is visual only and may drift because the payload does not include absolute attitude.
+The dashboard estimates full-range visual attitude for the 3D model with a frontend-only gyro + accelerometer filter. Gyro X/Y/Z drive short-term motion, the accelerometer initializes/corrects pitch and roll when its magnitude is close to 1g, and yaw remains relative because the payload has no absolute yaw reference. The model animation is smoothed in the frontend, but the attitude is not clamped near vertical. This estimate is visual only and is not flight-critical attitude.
 
 ## Tracker Forwarding
 

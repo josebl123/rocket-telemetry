@@ -58,9 +58,20 @@ export interface HistoricalData {
 
 type BackendTelemetry = Record<string, unknown>
 type TelemetryMode = 'live' | 'simulated'
+type Vector3 = [number, number, number]
+type AttitudeFilterStatus = 'calibrating' | 'calibrated' | 'skipped'
 type AltitudeSample = {
   missionTime: number
   altitude: number
+}
+type AttitudeFilterState = {
+  initialized: boolean
+  quaternion: AttitudeQuaternion
+  gyroBias: Vector3
+  calibrationStartUS: number | null
+  calibrationSamples: number
+  calibrationGyroSum: Vector3
+  calibrationStatus: AttitudeFilterStatus
 }
 
 const DEFAULT_API_URL = 'http://localhost:8080'
@@ -73,13 +84,20 @@ const IDENTITY_ATTITUDE_QUATERNION: AttitudeQuaternion = [0, 0, 0, 1]
 const MAX_INTEGRATION_DELTA_SECONDS = 0.25
 const VERTICAL_VELOCITY_WINDOW_SECONDS = 0.5
 const DERIVED_VALUE_RESPONSE_SECONDS = 0.18
+const GYRO_BIAS_CALIBRATION_SECONDS = 1
+const GYRO_BIAS_MAX_DPS = 5
+const GYRO_BIAS_MIN_SAMPLES = 20
+const ACCEL_VALID_MIN_G = 0.85
+const ACCEL_VALID_MAX_G = 1.15
+const ATTITUDE_ACCEL_CORRECTION_SECONDS = 3
 const DEG_TO_RAD = Math.PI / 180
 const RAD_TO_DEG = 180 / Math.PI
 const CSV_REPLAY_COMPLETE_STATUS = 'CSV_REPLAY_COMPLETE'
+const WORLD_UP: Vector3 = [0, 1, 0]
 
 // Sensor mounting: +Y points tailward, so the rocket nose is -Y in IMU axes.
 // The model starts nose-up on +Y; +X/+Z match the visual model, while IMU +Y is inverted.
-const IMU_GYRO_TO_MODEL_SIGN = {
+const IMU_TO_MODEL_SIGN = {
   x: 1,
   y: -1,
   z: 1,
@@ -165,11 +183,46 @@ function vectorMagnitude(x: number, y: number, z: number) {
   return Math.sqrt(x * x + y * y + z * z)
 }
 
+function vectorLength(vector: Vector3) {
+  return vectorMagnitude(vector[0], vector[1], vector[2])
+}
+
+function normalizeVector(vector: Vector3): Vector3 | null {
+  const length = vectorLength(vector)
+  if (!Number.isFinite(length) || length === 0) return null
+  return [vector[0] / length, vector[1] / length, vector[2] / length]
+}
+
+function dotVectors(a: Vector3, b: Vector3) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+function crossVectors(a: Vector3, b: Vector3): Vector3 {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ]
+}
+
+function mapIMUVectorToModel(x: number, y: number, z: number): Vector3 {
+  return [
+    x * IMU_TO_MODEL_SIGN.x,
+    y * IMU_TO_MODEL_SIGN.y,
+    z * IMU_TO_MODEL_SIGN.z,
+  ]
+}
+
 function normalizeQuaternion(quaternion: AttitudeQuaternion): AttitudeQuaternion {
   const [x, y, z, w] = quaternion
   const length = Math.sqrt(x * x + y * y + z * z + w * w)
   if (!Number.isFinite(length) || length === 0) return [...IDENTITY_ATTITUDE_QUATERNION]
   return [x / length, y / length, z / length, w / length]
+}
+
+function invertQuaternion(quaternion: AttitudeQuaternion): AttitudeQuaternion {
+  const [x, y, z, w] = normalizeQuaternion(quaternion)
+  return [-x, -y, -z, w]
 }
 
 function multiplyQuaternions(a: AttitudeQuaternion, b: AttitudeQuaternion): AttitudeQuaternion {
@@ -183,6 +236,59 @@ function multiplyQuaternions(a: AttitudeQuaternion, b: AttitudeQuaternion): Atti
   ]
 }
 
+function quaternionFromUnitVectors(from: Vector3, to: Vector3): AttitudeQuaternion {
+  const normalizedFrom = normalizeVector(from)
+  const normalizedTo = normalizeVector(to)
+  if (!normalizedFrom || !normalizedTo) return [...IDENTITY_ATTITUDE_QUATERNION]
+
+  const dot = clamp(dotVectors(normalizedFrom, normalizedTo), -1, 1)
+  if (dot > 0.999999) return [...IDENTITY_ATTITUDE_QUATERNION]
+
+  if (dot < -0.999999) {
+    const fallbackAxis = Math.abs(normalizedFrom[0]) < 0.9 ? [1, 0, 0] as Vector3 : [0, 0, 1] as Vector3
+    const axis = normalizeVector(crossVectors(normalizedFrom, fallbackAxis)) ?? [0, 0, 1]
+    return [axis[0], axis[1], axis[2], 0]
+  }
+
+  const axis = crossVectors(normalizedFrom, normalizedTo)
+  return normalizeQuaternion([axis[0], axis[1], axis[2], 1 + dot])
+}
+
+function slerpQuaternion(from: AttitudeQuaternion, to: AttitudeQuaternion, amount: number): AttitudeQuaternion {
+  const start = normalizeQuaternion(from)
+  let target = normalizeQuaternion(to)
+  let cosHalfTheta = start[0] * target[0] + start[1] * target[1] + start[2] * target[2] + start[3] * target[3]
+
+  if (cosHalfTheta < 0) {
+    target = [-target[0], -target[1], -target[2], -target[3]]
+    cosHalfTheta = -cosHalfTheta
+  }
+
+  const t = clamp(amount, 0, 1)
+  if (cosHalfTheta > 0.9995) {
+    return normalizeQuaternion([
+      start[0] + (target[0] - start[0]) * t,
+      start[1] + (target[1] - start[1]) * t,
+      start[2] + (target[2] - start[2]) * t,
+      start[3] + (target[3] - start[3]) * t,
+    ])
+  }
+
+  const halfTheta = Math.acos(clamp(cosHalfTheta, -1, 1))
+  const sinHalfTheta = Math.sin(halfTheta)
+  if (Math.abs(sinHalfTheta) < 0.001) return start
+
+  const startRatio = Math.sin((1 - t) * halfTheta) / sinHalfTheta
+  const targetRatio = Math.sin(t * halfTheta) / sinHalfTheta
+
+  return normalizeQuaternion([
+    start[0] * startRatio + target[0] * targetRatio,
+    start[1] * startRatio + target[1] * targetRatio,
+    start[2] * startRatio + target[2] * targetRatio,
+    start[3] * startRatio + target[3] * targetRatio,
+  ])
+}
+
 function integrateAttitudeQuaternion(
   previousQuaternion: AttitudeQuaternion | undefined,
   gyroXDPS: number,
@@ -193,9 +299,9 @@ function integrateAttitudeQuaternion(
   const previous = normalizeQuaternion(previousQuaternion ?? IDENTITY_ATTITUDE_QUATERNION)
   if (deltaSeconds <= 0) return previous
 
-  const wx = gyroXDPS * IMU_GYRO_TO_MODEL_SIGN.x * DEG_TO_RAD
-  const wy = gyroYDPS * IMU_GYRO_TO_MODEL_SIGN.y * DEG_TO_RAD
-  const wz = gyroZDPS * IMU_GYRO_TO_MODEL_SIGN.z * DEG_TO_RAD
+  const wx = gyroXDPS * IMU_TO_MODEL_SIGN.x * DEG_TO_RAD
+  const wy = gyroYDPS * IMU_TO_MODEL_SIGN.y * DEG_TO_RAD
+  const wz = gyroZDPS * IMU_TO_MODEL_SIGN.z * DEG_TO_RAD
   const angularSpeed = vectorMagnitude(wx, wy, wz)
   if (!Number.isFinite(angularSpeed) || angularSpeed === 0) return previous
 
@@ -212,7 +318,132 @@ function integrateAttitudeQuaternion(
   return normalizeQuaternion(multiplyQuaternions(previous, deltaQuaternion))
 }
 
-function rotateVectorByQuaternion(quaternion: AttitudeQuaternion, vector: [number, number, number]) {
+function isValidAccelMagnitude(accelMagnitude: number) {
+  return accelMagnitude >= ACCEL_VALID_MIN_G && accelMagnitude <= ACCEL_VALID_MAX_G
+}
+
+function createAttitudeFilterState(): AttitudeFilterState {
+  return {
+    initialized: false,
+    quaternion: [...IDENTITY_ATTITUDE_QUATERNION],
+    gyroBias: [0, 0, 0],
+    calibrationStartUS: null,
+    calibrationSamples: 0,
+    calibrationGyroSum: [0, 0, 0],
+    calibrationStatus: 'calibrating',
+  }
+}
+
+function resetAttitudeFilter(state: AttitudeFilterState) {
+  const fresh = createAttitudeFilterState()
+  state.initialized = fresh.initialized
+  state.quaternion = fresh.quaternion
+  state.gyroBias = fresh.gyroBias
+  state.calibrationStartUS = fresh.calibrationStartUS
+  state.calibrationSamples = fresh.calibrationSamples
+  state.calibrationGyroSum = fresh.calibrationGyroSum
+  state.calibrationStatus = fresh.calibrationStatus
+}
+
+function updateGyroBiasCalibration(
+  state: AttitudeFilterState,
+  timestampUS: number,
+  gyroXDPS: number,
+  gyroYDPS: number,
+  gyroZDPS: number,
+  accelMagnitude: number,
+) {
+  if (state.calibrationStatus !== 'calibrating') return
+
+  if (state.calibrationStartUS === null) {
+    state.calibrationStartUS = timestampUS
+  }
+
+  const elapsedSeconds = (timestampUS - state.calibrationStartUS) / 1_000_000
+  if (elapsedSeconds <= GYRO_BIAS_CALIBRATION_SECONDS) {
+    const gyroMagnitude = vectorMagnitude(gyroXDPS, gyroYDPS, gyroZDPS)
+    if (gyroMagnitude <= GYRO_BIAS_MAX_DPS && isValidAccelMagnitude(accelMagnitude)) {
+      state.calibrationSamples += 1
+      state.calibrationGyroSum = [
+        state.calibrationGyroSum[0] + gyroXDPS,
+        state.calibrationGyroSum[1] + gyroYDPS,
+        state.calibrationGyroSum[2] + gyroZDPS,
+      ]
+    }
+    return
+  }
+
+  if (state.calibrationSamples >= GYRO_BIAS_MIN_SAMPLES) {
+    state.gyroBias = [
+      state.calibrationGyroSum[0] / state.calibrationSamples,
+      state.calibrationGyroSum[1] / state.calibrationSamples,
+      state.calibrationGyroSum[2] / state.calibrationSamples,
+    ]
+    state.calibrationStatus = 'calibrated'
+    return
+  }
+
+  state.gyroBias = [0, 0, 0]
+  state.calibrationStatus = 'skipped'
+}
+
+function updateAttitudeFilter(
+  state: AttitudeFilterState,
+  timestampUS: number,
+  deltaSeconds: number,
+  imuAccelXG: number,
+  imuAccelYG: number,
+  imuAccelZG: number,
+  imuGyroXDPS: number,
+  imuGyroYDPS: number,
+  imuGyroZDPS: number,
+) {
+  const accelModel = mapIMUVectorToModel(imuAccelXG, imuAccelYG, imuAccelZG)
+  const accelMagnitude = vectorLength(accelModel)
+  const accelUnit = isValidAccelMagnitude(accelMagnitude) ? normalizeVector(accelModel) : null
+
+  updateGyroBiasCalibration(
+    state,
+    timestampUS,
+    imuGyroXDPS,
+    imuGyroYDPS,
+    imuGyroZDPS,
+    accelMagnitude,
+  )
+
+  if (!state.initialized) {
+    state.quaternion = accelUnit
+      ? quaternionFromUnitVectors(accelUnit, WORLD_UP)
+      : [...IDENTITY_ATTITUDE_QUATERNION]
+    state.initialized = true
+    return state.quaternion
+  }
+
+  const correctedGyroX = imuGyroXDPS - state.gyroBias[0]
+  const correctedGyroY = imuGyroYDPS - state.gyroBias[1]
+  const correctedGyroZ = imuGyroZDPS - state.gyroBias[2]
+
+  let nextQuaternion = integrateAttitudeQuaternion(
+    state.quaternion,
+    correctedGyroX,
+    correctedGyroY,
+    correctedGyroZ,
+    deltaSeconds,
+  )
+
+  if (accelUnit && deltaSeconds > 0) {
+    const estimatedUpBody = rotateVectorByQuaternion(invertQuaternion(nextQuaternion), WORLD_UP)
+    const correctionQuaternion = quaternionFromUnitVectors(accelUnit, estimatedUpBody)
+    const correctedQuaternion = normalizeQuaternion(multiplyQuaternions(nextQuaternion, correctionQuaternion))
+    const correctionAmount = 1 - Math.exp(-deltaSeconds / ATTITUDE_ACCEL_CORRECTION_SECONDS)
+    nextQuaternion = slerpQuaternion(nextQuaternion, correctedQuaternion, correctionAmount)
+  }
+
+  state.quaternion = normalizeQuaternion(nextQuaternion)
+  return state.quaternion
+}
+
+function rotateVectorByQuaternion(quaternion: AttitudeQuaternion, vector: Vector3): Vector3 {
   const [qx, qy, qz, qw] = quaternion
   const [vx, vy, vz] = vector
   const tx = 2 * (qy * vz - qz * vy)
@@ -223,7 +454,7 @@ function rotateVectorByQuaternion(quaternion: AttitudeQuaternion, vector: [numbe
     vx + qw * tx + qy * tz - qz * ty,
     vy + qw * ty + qz * tx - qx * tz,
     vz + qw * tz + qx * ty - qy * tx,
-  ] as const
+  ]
 }
 
 function attitudeDisplayAngles(quaternion: AttitudeQuaternion) {
@@ -406,7 +637,11 @@ function generateSimulatedTelemetryPayload(missionTime: number, frameNumber: num
   }
 }
 
-function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | null): TelemetryData | null {
+function normalizeTelemetryPayload(
+  payload: unknown,
+  previous: TelemetryData | null,
+  attitudeFilter: AttitudeFilterState,
+): TelemetryData | null {
   if (!isRecord(payload)) return null
 
   const receivedAt = readString(payload, 'received_at') || new Date().toISOString()
@@ -471,6 +706,8 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
   }
 
   const timelineReset = previous !== null && timestampUS < previous.timestampUS
+  if (timelineReset) resetAttitudeFilter(attitudeFilter)
+
   const previousInTimeline = timelineReset ? null : previous
   const sampleDeltaSeconds = previousInTimeline
     ? clamp((timestampUS - previousInTimeline.timestampUS) / 1_000_000, 0, MAX_INTEGRATION_DELTA_SECONDS)
@@ -480,12 +717,16 @@ function normalizeTelemetryPayload(payload: unknown, previous: TelemetryData | n
     missionTime,
     altitude,
   )
-  const attitudeQuaternion = integrateAttitudeQuaternion(
-    previousInTimeline?.attitudeQuaternion,
+  const attitudeQuaternion = updateAttitudeFilter(
+    attitudeFilter,
+    timestampUS,
+    sampleDeltaSeconds,
+    imuAccelX,
+    imuAccelY,
+    imuAccelZ,
     imuGyroX,
     imuGyroY,
     imuGyroZ,
-    sampleDeltaSeconds,
   )
   const { pitch, yaw, roll } = attitudeDisplayAngles(attitudeQuaternion)
   const displayedAdxlMagnitude = smoothDerivedValue(
@@ -563,6 +804,7 @@ export function useTelemetry() {
   const [commandsEnabled, setCommandsEnabled] = useState(() => isSimulated ? getSimulatedCommandsEnabled() : false)
   const lastHistoryTime = useRef(-1)
   const telemetryRef = useRef<TelemetryData | null>(null)
+  const attitudeFilterRef = useRef<AttitudeFilterState>(createAttitudeFilterState())
   const isRunningRef = useRef(true)
   const simulatedMissionTimeRef = useRef(0)
   const simulatedPacketRef = useRef(0)
@@ -570,7 +812,7 @@ export function useTelemetry() {
   const processTelemetry = useCallback((payload: unknown) => {
     if (!isRunningRef.current) return
 
-    const nextTelemetry = normalizeTelemetryPayload(payload, telemetryRef.current)
+    const nextTelemetry = normalizeTelemetryPayload(payload, telemetryRef.current, attitudeFilterRef.current)
     if (!nextTelemetry) return
 
     telemetryRef.current = nextTelemetry
@@ -612,6 +854,7 @@ export function useTelemetry() {
       setIsConnected(true)
     }
 
+    resetAttitudeFilter(attitudeFilterRef.current)
     lastHistoryTime.current = -1
     setHistory([])
     setFlightPath(currentPosition ? [currentPosition] : [])
@@ -729,6 +972,8 @@ export function useTelemetry() {
   useEffect(() => {
     if (!isSimulated) return
 
+    resetAttitudeFilter(attitudeFilterRef.current)
+    telemetryRef.current = null
     setIsConnected(true)
     setPhase('Simulated')
 

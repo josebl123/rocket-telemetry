@@ -166,12 +166,14 @@ Frontend-derived fields:
 - vertical velocity: computed from barometric altitude over a 0.5 s mission-time window
 - Mach: computed as `gnss_ground_speed_m_s / 343`
 - flight path: accumulated GNSS positions
-- 3D attitude: integrated from IMU gyro X/Y/Z into a quaternion
+- 3D attitude: estimated with a frontend-only gyro + accelerometer filter
 - link state: based on backend/WebSocket connection and backend `connection_status`
 
 Known telemetry gaps:
 
-- The payload does not include absolute attitude, so the 3D model estimate can drift over time.
+- The attitude filter calibrates gyro bias from the first second when the board appears still; otherwise it skips calibration.
+- The accelerometer initializes and slowly corrects pitch/roll only when `|accel|` is between `0.85g` and `1.15g`.
+- The payload does not include absolute yaw, so yaw remains relative and can drift.
 - The 3D attitude is visual only; it is not flight-critical attitude.
 - Battery is shown as voltage because pack chemistry/cell count thresholds are not configured yet.
 - IMU temp fields are received but not emphasized; barometric temperature is the primary displayed temperature.
